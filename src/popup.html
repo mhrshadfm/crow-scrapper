@@ -17,15 +17,21 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>Crow Scrapper</h1>
-            <span class="version-pill">v1.2.0</span>
+            <span class="version-pill">v1.3.1</span>
           </div>
           <span class="owner-badge">by <a href="https://www.instagram.com/mhrshadfm/" target="_blank" rel="noopener noreferrer" class="owner-link">@mhrshadfm</a></span>
         </div>
       </div>
-      <button id="scrape-active-btn" class="btn btn-primary" type="button" title="Scrape the Instagram profile open in the current tab">
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
-        Scrape Active Profile
-      </button>
+      <div class="header-actions">
+        <span class="drop-hint">Tip: drop an Excel (.xlsx) or CSV file anywhere on this page to import it.</span>
+        <button id="open-full-view-btn" class="btn btn-icon popup-only" type="button" title="Open the list in a full browser tab (big table, drag &amp; drop import)" aria-label="Open full view">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+        </button>
+        <button id="scrape-active-btn" class="btn btn-primary popup-only" type="button" title="Scrape the Instagram profile open in the current tab">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+          Scrape Active Profile
+        </button>
+      </div>
     </header>
 
     <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -43,6 +49,7 @@
         </label>
       </div>
       <div class="export-group">
+        <button id="import-file-btn" class="btn btn-import" type="button" title="Import profiles from an Excel (.xlsx) or CSV file — e.g. an export from another computer or a teammate">⤓ Import</button>
         <button id="sync-sheet-btn" class="btn btn-sheet" type="button" title="Sync the list to your Shared Google Sheet (no duplicates)">☁ Sync</button>
         <button id="export-xlsx-btn" class="btn" type="button" title="Download Excel (.xlsx) with clickable usernames">Excel</button>
         <button id="export-csv-btn" class="btn" type="button" title="Download CSV (.csv)">CSV</button>
@@ -56,6 +63,18 @@
         <span class="switch-track" aria-hidden="true"></span>
         <span>Skip most recent post/reel</span>
       </label>
+      <div class="view-controls">
+        <select id="source-filter" class="mini-select hidden" aria-label="Show profiles from" title="Show scraped profiles, imported files, or everything"></select>
+        <select id="popup-sort" class="mini-select" aria-label="Sort" title="Sort the list">
+          <option value="list">List order</option>
+          <option value="recent">Newest first</option>
+          <option value="followers">Most followers</option>
+          <option value="er">Highest ER</option>
+          <option value="vr">Highest V.R.</option>
+          <option value="name">Username A–Z</option>
+          <option value="check">⚠ To check first</option>
+        </select>
+      </div>
       <details class="legend">
         <summary>ⓘ Benchmarks</summary>
         <div class="legend-body">
@@ -135,7 +154,7 @@
           <tbody id="results-tbody">
             <tr>
               <td colspan="11" class="empty-state">
-                No profiles yet. Open an Instagram profile and press <strong>Scrape Profile</strong> next to the username.
+                No profiles yet. Open an Instagram profile and press <strong>Scrape Profile</strong> next to the username, or <strong>⤓ Import</strong> an Excel / CSV file.
               </td>
             </tr>
           </tbody>
@@ -144,13 +163,14 @@
     </section>
 
     <footer class="popup-footer">
-      <span>Pinned posts are skipped · duplicates update in place · ⚠ rows look mis-scraped — ✎ fix or ↻ re-scrape fresh.</span>
+      <span class="footer-hint">Pinned posts are skipped · duplicates update in place · ⚠ rows look mis-scraped — ✎ fix or ↻ re-scrape fresh.</span>
       <span class="owner-footer-credit">Created &amp; owned by <a href="https://www.instagram.com/mhrshadfm/" target="_blank" rel="noopener noreferrer" class="owner-footer-link">@mhrshadfm</a></span>
     </footer>
   </div>
 
   <script src="core.js"></script>
   <script src="editor.js"></script>
+  <script src="importer.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

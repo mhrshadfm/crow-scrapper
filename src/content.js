@@ -316,6 +316,25 @@
     });
   }
 
+  /** Removes the rows of one source ('scraped', 'imported' or 'file:<name>'). */
+  function removeProfilesBySource(sourceKey) {
+    return withStorageLock(async () => {
+      const list = await getStoredProfiles();
+      const drop = new Set(Core.filterProfilesBySource(list, sourceKey).map((p) => Core.normalizeUsernameKey(p.username)));
+      return saveStoredProfiles(list.filter((p) => !drop.has(Core.normalizeUsernameKey(p.username))));
+    });
+  }
+
+  /** Adds (or replaces the list with) rows read from an imported Excel / CSV file. */
+  function saveImportedProfiles(choice) {
+    return withStorageLock(async () => {
+      const list = await getStoredProfiles();
+      const plan = Core.mergeImportedProfiles(list, choice.profiles, { mode: choice.mode, overwrite: choice.overwrite });
+      const saved = await saveStoredProfiles(plan.list);
+      return { ...plan, list: saved };
+    });
+  }
+
   async function syncProfilesWithGoogleSheet(profilesOverride) {
     let profiles;
     let config;
@@ -772,6 +791,7 @@
         return {
           views,
           likes: lExtracted ? Core.parseCount(lExtracted.raw) : 0,
+          likesHidden: !lExtracted,
           comments: cExtracted ? Core.parseCount(cExtracted.raw) : 0,
           hasCounts: true,
           hasViews
@@ -810,6 +830,7 @@
       return {
         views,
         likes: likeMatch ? Core.parseCount(likeMatch[1]) : 0,
+        likesHidden: !likeMatch,
         comments: commentMatch ? Core.parseCount(commentMatch[1]) : 0,
         hasCounts: true,
         hasViews
@@ -972,13 +993,14 @@
         domPinnedShortcodes.add(shortcode);
       }
 
-      const { views, likes, comments, hasCounts, hasViews } = extractCountsFromDomPostTile(a);
+      const { views, likes, likesHidden, comments, hasCounts, hasViews } = extractCountsFromDomPostTile(a);
       const { isReel, isExplicitNonReel } = detectDomPostReelStatus(a, views, hasViews);
 
       domPosts.push({
         shortcode,
         views,
         likes,
+        likesHidden: Boolean(likesHidden),
         comments,
         isPinned,
         isReel,
@@ -1146,7 +1168,7 @@
   function resolveTileCountsFromHover(pre, post) {
     const preList = Array.isArray(pre) ? pre : [];
     const postList = Array.isArray(post) && post.length > 0 ? post : preList;
-    const result = { views: 0, likes: 0, comments: 0, hasViews: false, hasCounts: false };
+    const result = { views: 0, likes: 0, likesHidden: false, comments: 0, hasViews: false, hasCounts: false };
     if (postList.length === 0) return result;
 
     const sameNode = (a, b) => a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el);
@@ -1178,6 +1200,8 @@
     if (likesPick) result.likes = likesPick.value;
     if (commentsPick) result.comments = commentsPick.value;
     result.hasCounts = Boolean(likesPick || commentsPick);
+    // Only a comment count is shown: the creator hid the likes, so they are unknown (not 0).
+    result.likesHidden = Boolean(commentsPick && !likesPick);
 
     // A reel can't have more likes than plays: if the view number came from position only
     // (no icon label) and it's smaller than the likes, the biggest number is the real view count.
@@ -1277,6 +1301,19 @@
     return best;
   }
 
+  /**
+   * Likes of one post from Instagram's data (`primary`, `secondary`) or, last, its page tile.
+   * When Instagram says the likes are hidden the tile is not used: it shows only the comment
+   * count then, which would be mistaken for the likes.
+   */
+  function pickLikes(primary, secondary, tile) {
+    const known = [primary, secondary].find((p) => p && p.likes > 0);
+    if (known) return { likes: known.likes, likesHidden: false };
+    const hidden = Boolean((primary && primary.likesHidden) || (secondary && secondary.likesHidden));
+    if (!hidden && tile && tile.likes > 0) return { likes: tile.likes, likesHidden: false };
+    return { likes: 0, likesHidden: hidden || Boolean(tile && tile.likesHidden) };
+  }
+
   async function populateDomPostCountsViaHover(postElements, maxCount = Core.RECENT_POSTS_LIMIT + 1) {
     const hasNonPinnedReels = postElements.some((p) => !p.isPinned && p.isReel === true);
     const nonPinnedTargets = postElements
@@ -1311,6 +1348,9 @@
       const readable = pre.length > 0 || post.length > 0;
       const views = readable ? diff.views : legacyViews;
       const likes = readable && diff.hasCounts ? diff.likes : legacyLikes;
+      const likesHidden = readable && diff.hasCounts
+        ? diff.likesHidden
+        : likes === 0 && Boolean(counts.likesHidden || initialCounts.likesHidden);
       const comments = readable && diff.hasCounts ? diff.comments : legacyComments;
       const hasViews = readable
         ? views > 0
@@ -1319,6 +1359,7 @@
         shortcode: item.shortcode,
         views,
         likes,
+        likesHidden,
         comments,
         isPinned: false,
         isReel: Boolean(item.isReel || hasViews),
@@ -1617,7 +1658,7 @@
                       ...normFeed,
                       views: Math.max(normFeed.views || 0, matchedTimeline.norm.views || 0),
                       hasReliableViews: Boolean(normFeed.hasReliableViews || matchedTimeline.norm.hasReliableViews),
-                      likes: normFeed.likes || matchedTimeline.norm.likes,
+                      ...pickLikes(normFeed, matchedTimeline.norm),
                       comments: normFeed.comments || matchedTimeline.norm.comments,
                       isPinned: Boolean(normFeed.isPinned || matchedTimeline.norm.isPinned),
                       isReel: Boolean(normFeed.isReel || matchedTimeline.norm.isReel)
@@ -1634,7 +1675,7 @@
                       ...normEdge,
                       views: Math.max(normEdge.views || 0, matchedFeed.norm.views || 0),
                       hasReliableViews: Boolean(normEdge.hasReliableViews || matchedFeed.norm.hasReliableViews),
-                      likes: normEdge.likes || matchedFeed.norm.likes,
+                      ...pickLikes(normEdge, matchedFeed.norm),
                       comments: normEdge.comments || matchedFeed.norm.comments,
                       isPinned: Boolean(normEdge.isPinned || matchedFeed.norm.isPinned),
                       isReel: Boolean(normEdge.isReel || matchedFeed.norm.isReel)
@@ -1751,7 +1792,7 @@
         views: bestViews,
         viewsFormatted: Core.formatCompactCount(bestViews),
         hasReliableViews,
-        likes: p.likes > 0 ? p.likes : (s && s.likes > 0 ? s.likes : (d ? d.likes : 0)),
+        ...pickLikes(p, s, d),
         comments: p.comments > 0 ? p.comments : (s && s.comments > 0 ? s.comments : (d ? d.comments : 0)),
         isPinned: Boolean(p.isPinned || (s && s.isPinned) || (d && d.isPinned)),
         isReel: p.isExplicitNonReel ? false : Boolean(p.isReel || (s && s.isReel) || (d && d.isReel))
@@ -2100,21 +2141,39 @@
     }
   }
 
+  function hidePanelStatus(rootDoc = document) {
+    const statusEl = rootDoc.getElementById('ig-scraper-panel-status');
+    if (!statusEl) return;
+    clearTimeout(statusHideTimer);
+    statusEl.className = 'ig-scraper-panel-status hidden';
+  }
+
   function reportScrapeQuality(metrics, rootDoc = document) {
     const q = Core.assessProfileQuality(metrics);
     if (q.level === 'warn') {
-      showPanelStatus(
-        `⚠ @${metrics.username} may be mis-scraped: ${q.issues[0]} Use ✎ to fix it or ↻ to re-scrape fresh.`,
+      showToast(
+        `⚠ @${metrics.username} may be mis-scraped: ${q.issues[0]} Open the list and use ✎ to fix it or ↻ to re-scrape fresh.`,
         'warn',
         rootDoc
       );
     } else {
-      showPanelStatus(
+      showToast(
         `✓ @${metrics.username} scraped — ER ${metrics.erFormatted} · V.R. ${metrics.vrFormatted} (${metrics.postsAnalyzed} reels)`,
         'success',
         rootDoc
       );
     }
+  }
+
+  /** Briefly pulses the count on the crow icon so a new / updated row is noticed without opening the list. */
+  function bumpLauncherBadge(rootDoc = document) {
+    const badge = rootDoc.getElementById('crow-launcher-badge');
+    if (!badge) return;
+    badge.classList.remove('crow-launcher-badge-bump');
+    // Restart the animation when two scrapes finish close together.
+    void badge.offsetWidth;
+    badge.classList.add('crow-launcher-badge-bump');
+    setTimeout(() => badge.classList.remove('crow-launcher-badge-bump'), 1300);
   }
 
   function markHighlight(username) {
@@ -2182,7 +2241,9 @@
       ensureInPagePanel(rootDoc);
       markHighlight(metrics.username);
       await renderInPagePanelList(updatedList, rootDoc);
-      showPanelExpanded(true, rootDoc);
+      // The list stays as the user left it (minimized stays minimized): the result is shown in a
+      // short toast next to the crow icon, and the icon's count goes up.
+      bumpLauncherBadge(rootDoc);
       reportScrapeQuality(metrics, rootDoc);
 
       // Auto-sync to Shared Google Sheet if configured
@@ -2208,8 +2269,7 @@
         );
       }
       ensureInPagePanel(rootDoc);
-      showPanelExpanded(true, rootDoc);
-      showPanelStatus(message, 'error', rootDoc);
+      showToast(message, 'error', rootDoc);
       console.error('[Crow Scrapper] Scrape error:', err);
     }
   }
@@ -2232,8 +2292,13 @@
     }, 500);
   }
 
+  /** The rows the panel's Excel / CSV / Sync / Clear act on: all, or the chosen source only. */
+  function rowsForPanelActions(list) {
+    return Core.filterProfilesBySource(list, panelState.source);
+  }
+
   async function downloadExcelFile() {
-    const list = await getStoredProfiles();
+    const list = rowsForPanelActions(await getStoredProfiles());
     if (list.length === 0) throw new Error('No scraped profiles to export yet.');
     const bytes = Core.generateXlsxBytes(list);
     const blob = new Blob([bytes], {
@@ -2244,7 +2309,7 @@
   }
 
   async function downloadCsvFile() {
-    const list = await getStoredProfiles();
+    const list = rowsForPanelActions(await getStoredProfiles());
     if (list.length === 0) throw new Error('No scraped profiles to export yet.');
     const csv = Core.generateCsvContent(list);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -2281,16 +2346,19 @@
   const PENDING_RESCRAPE_KEY = 'crow_pending_rescrape';
   const LAUNCHER_SIZE = 46;
 
+  const PANEL_RENDER_STEP = 300;
   const panelState = {
     profiles: [],
     query: '',
     sort: 'recent',
+    source: 'all',
+    sourceSignature: '',
+    renderLimit: PANEL_RENDER_STEP,
     highlight: '',
     highlightTimer: 0,
     deferredList: null,
-    expandedTouched: false,
     // width / height: 0 = automatic size; otherwise the size the user dragged the window to.
-    prefs: { top: 16, right: 20, expanded: false, sort: 'recent', width: 0, height: 0 }
+    prefs: { top: 16, right: 20, sort: 'recent', width: 0, height: 0 }
   };
 
   async function loadPanelPrefs() {
@@ -2303,7 +2371,8 @@
         saved = readLocalStorageJson(PANEL_PREFS_KEY, null);
       }
       if (saved && typeof saved === 'object') {
-        panelState.prefs = { ...panelState.prefs, ...saved };
+        const { expanded: _ignored, ...rest } = saved;
+        panelState.prefs = { ...panelState.prefs, ...rest };
       }
     } catch (_err) {
       // keep defaults
@@ -2392,7 +2461,7 @@
 
   function sortProfiles(list, sortKey) {
     const arr = list.slice();
-    const ts = (p) => Date.parse(p.editedAt || p.scrapedAt || '') || 0;
+    const ts = (p) => Core.getProfileTimestamp(p);
     switch (sortKey) {
       case 'followers':
         return arr.sort((a, b) => (Number(b.followers) || 0) - (Number(a.followers) || 0));
@@ -2444,7 +2513,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toast.hidden = true;
-    }, type === 'error' ? 7000 : 4200);
+    }, type === 'error' || type === 'warn' ? 7000 : 4200);
   }
 
   // --------------------------------------------------------------------------
@@ -2564,11 +2633,9 @@
     return Boolean(panel && !panel.classList.contains('ig-scraper-panel-collapsed'));
   }
 
-  function showPanelExpanded(expanded, rootDoc = document, options = undefined) {
+  function showPanelExpanded(expanded, rootDoc = document) {
     const panel = rootDoc.getElementById('ig-scraper-panel');
     if (!panel) return;
-    const opts = options || {};
-    if (!opts.fromPrefs) panelState.expandedTouched = true;
     panel.classList.toggle('ig-scraper-panel-collapsed', !expanded);
     const launcher = rootDoc.getElementById('crow-launcher');
     if (launcher) {
@@ -2581,10 +2648,6 @@
       const toast = rootDoc.getElementById('crow-toast');
       if (toast) toast.hidden = true;
       positionFloatingParts(rootDoc);
-    }
-    if (!opts.fromPrefs && panelState.prefs.expanded !== Boolean(expanded)) {
-      panelState.prefs.expanded = Boolean(expanded);
-      savePanelPrefs();
     }
   }
 
@@ -2764,6 +2827,9 @@
             </div>
           </div>
           <div class="crow-head-actions">
+            <button type="button" class="crow-btn crow-btn-import" id="crow-import-btn" title="Import profiles from an Excel (.xlsx) or CSV file — e.g. an export from another computer or a teammate. You can also drop the file on this window.">
+              <span aria-hidden="true">⤓</span> Import
+            </button>
             <button type="button" class="crow-btn crow-btn-sheet" id="ig-scraper-sync-sheet" title="Sync the list to your Shared Google Sheet (no duplicates)">
               <span aria-hidden="true">☁</span> Sync Sheet
             </button>
@@ -2771,6 +2837,9 @@
               <button type="button" class="crow-btn" id="ig-scraper-dl-xlsx" title="Download Excel (.xlsx) with clickable usernames">Excel</button>
               <button type="button" class="crow-btn" id="ig-scraper-dl-csv" title="Download CSV (.csv)">CSV</button>
             </div>
+            <button type="button" class="crow-icon-btn" id="crow-full-view-btn" title="Open the whole list in a full browser tab" aria-label="Open full view">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></svg>
+            </button>
             <button type="button" class="crow-icon-btn" id="ig-scraper-expand-btn" title="Minimize to icon (Esc)" aria-label="Minimize to icon">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M6 12h12"/></svg>
             </button>
@@ -2791,6 +2860,9 @@
               <option value="vr">V.R.</option>
               <option value="name">Username A–Z</option>
             </select>
+          </label>
+          <label class="crow-select-wrap" id="crow-source-wrap" title="Show scraped profiles, imported files, or everything" hidden>
+            <select id="crow-source" aria-label="Show profiles from"></select>
           </label>
           <label class="crow-switch" title="Also skip the #1 newest post/reel (besides pinned posts)">
             <input type="checkbox" id="ig-scraper-skip-recent" />
@@ -2912,8 +2984,43 @@
     sortSel.addEventListener('change', () => {
       panelState.sort = sortSel.value;
       panelState.prefs.sort = sortSel.value;
+      panelState.renderLimit = PANEL_RENDER_STEP;
       savePanelPrefs();
       renderPanelRows(rootDoc);
+    });
+
+    const sourceSel = panel.querySelector('#crow-source');
+    sourceSel.addEventListener('change', () => {
+      panelState.source = sourceSel.value || 'all';
+      panelState.renderLimit = PANEL_RENDER_STEP;
+      renderPanelRows(rootDoc);
+    });
+
+    // ---------- Import from Excel / CSV
+    const importBtn = panel.querySelector('#crow-import-btn');
+    const runPanelImport = (files) => importProfilesFromFiles(files, rootDoc, importBtn);
+    importBtn.addEventListener('click', () => {
+      const Importer = typeof window !== 'undefined' ? window.CrowImporter : null;
+      if (!Importer) {
+        showPanelStatus('The importer did not load — reload the page.', 'error', rootDoc);
+        return;
+      }
+      Importer.pickFiles(rootDoc).then(runPanelImport);
+    });
+    if (typeof window !== 'undefined' && window.CrowImporter) {
+      window.CrowImporter.attachDropZone(panel.querySelector('#ig-scraper-panel-body'), runPanelImport);
+    }
+
+    panel.querySelector('#crow-full-view-btn').addEventListener('click', () => {
+      try {
+        assertExtensionContextAlive();
+        chrome.runtime.sendMessage({ type: 'OPEN_FULL_VIEW' }, () => {
+          const err = chrome.runtime.lastError;
+          if (err) showPanelStatus(err.message || String(err), 'error', rootDoc);
+        });
+      } catch (err) {
+        showPanelStatus((err && err.message) || String(err), 'error', rootDoc);
+      }
     });
 
     panel.querySelector('#ig-scraper-sync-sheet').addEventListener('click', async (e) => {
@@ -2921,7 +3028,9 @@
       btn.disabled = true;
       showPanelStatus('Syncing the list to your Google Sheet…', 'info', rootDoc);
       try {
-        const res = await syncProfilesWithGoogleSheet();
+        const res = await syncProfilesWithGoogleSheet(
+          panelState.source === 'all' ? undefined : rowsForPanelActions(await getStoredProfiles())
+        );
         if (res && res.ok) {
           showPanelStatus(
             `Synced to Google Sheet — ${res.updatedCount || 0} updated, ${res.appendedCount || 0} added, ${describeSheetSyncResult(res)}.`,
@@ -2947,14 +3056,18 @@
     panel.querySelector('#ig-scraper-dl-csv').addEventListener('click', exportHandler(downloadCsvFile));
 
     panel.querySelector('#ig-scraper-clear-btn').addEventListener('click', async () => {
-      const count = panelState.profiles.length;
+      const partial = panelState.source !== 'all';
+      const count = partial ? rowsForPanelActions(panelState.profiles).length : panelState.profiles.length;
+      const question = partial
+        ? `Remove the ${count} profile(s) shown by the filter? The rest of the list stays. This cannot be undone.`
+        : `Remove all ${count} scraped profile(s) from Crow Scrapper? This cannot be undone.`;
       if (count > 0 && typeof window !== 'undefined' && typeof window.confirm === 'function' &&
-        !window.confirm(`Remove all ${count} scraped profile(s) from Crow Scrapper? This cannot be undone.`)) {
+        !window.confirm(question)) {
         return;
       }
       try {
-        const empty = await clearAllProfiles();
-        await renderInPagePanelList(empty, rootDoc);
+        const next = partial ? await removeProfilesBySource(panelState.source) : await clearAllProfiles();
+        await renderInPagePanelList(next, rootDoc);
       } catch (err) {
         showPanelStatus((err && err.message) || String(err), 'error', rootDoc);
       }
@@ -2967,6 +3080,11 @@
       if (!target) return;
       const username = target.getAttribute('data-username') || '';
       const action = target.getAttribute('data-action');
+      if (action === 'show-more') {
+        panelState.renderLimit += PANEL_RENDER_STEP;
+        renderPanelRows(rootDoc);
+        return;
+      }
       if (action === 'edit' || action === 'check') {
         openProfileEditor(username, rootDoc);
       } else if (action === 'rescrape') {
@@ -2998,9 +3116,8 @@
       panelState.sort = prefs.sort || 'recent';
       sortSel.value = panelState.sort;
       applyLauncherPosition(rootDoc);
-      if (!panelState.expandedTouched && !keepExpanded) {
-        showPanelExpanded(Boolean(prefs.expanded), rootDoc, { fromPrefs: true });
-      }
+      // The list never opens by itself: a new page (or a reload for a fresh re-scrape) always
+      // starts with just the crow icon, whatever state an older version saved.
       renderPanelRows(rootDoc);
     });
 
@@ -3046,12 +3163,16 @@
       launcherBadge.classList.toggle('crow-launcher-badge-warn', warnCount > 0);
       launcherBadge.hidden = all.length === 0;
     }
+    const importedCount = all.filter((p) => p && p.dataSource === 'import').length;
     const summary = rootDoc.getElementById('crow-foot-summary');
     if (summary) {
       summary.textContent = all.length === 0
         ? ''
-        : `${all.length} profile${all.length === 1 ? '' : 's'}${warnCount ? ` · ⚠ ${warnCount} to check` : ''}`;
+        : `${all.length} profile${all.length === 1 ? '' : 's'}${importedCount ? ` · ⤓ ${importedCount} imported` : ''}${warnCount ? ` · ⚠ ${warnCount} to check` : ''}`;
     }
+    updatePanelSourceFilter(all, rootDoc);
+    const clearBtn = rootDoc.getElementById('ig-scraper-clear-btn');
+    if (clearBtn) clearBtn.textContent = panelState.source === 'all' ? 'Clear List' : 'Clear shown';
 
     const tbody = rootDoc.getElementById('ig-scraper-tbody');
     if (!tbody) return;
@@ -3061,21 +3182,21 @@
         <tr>
           <td colspan="11" class="ig-scraper-empty-cell crow-empty">
             <div class="crow-empty-title">No profiles yet</div>
-            <div class="crow-empty-text">Open any Instagram profile and press <strong>Scrape Profile</strong> next to the username.</div>
+            <div class="crow-empty-text">Open any Instagram profile and press <strong>Scrape Profile</strong> next to the username — or <strong>⤓ Import</strong> an Excel / CSV file from another computer.</div>
           </td>
         </tr>
       `;
       return;
     }
 
-    const rows = sortProfiles(filterProfiles(all, panelState.query), panelState.sort);
+    const rows = sortProfiles(filterProfiles(rowsForPanelActions(all), panelState.query), panelState.sort);
     if (rows.length === 0) {
       tbody.innerHTML = '';
       const tr = rootDoc.createElement('tr');
       const td = rootDoc.createElement('td');
       td.colSpan = 11;
       td.className = 'ig-scraper-empty-cell crow-empty';
-      td.textContent = `No profile matches “${panelState.query}”.`;
+      td.textContent = panelState.query ? `No profile matches “${panelState.query}”.` : 'No profile from this source.';
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -3083,14 +3204,37 @@
 
     tbody.innerHTML = '';
     let highlightRow = null;
-    for (const item of rows) {
+    // A big imported list renders in pages so Instagram stays smooth.
+    let limit = panelState.renderLimit;
+    if (panelState.highlight) {
+      const idx = rows.findIndex((item) => sameUsername(item.username, panelState.highlight));
+      if (idx >= limit) limit = idx + 1;
+    }
+    const fragment = rootDoc.createDocumentFragment();
+    for (const item of rows.slice(0, limit)) {
       const tr = buildPanelRow(item, rootDoc);
       if (panelState.highlight && sameUsername(item.username, panelState.highlight)) {
         tr.classList.add('crow-row-new');
         highlightRow = tr;
       }
-      tbody.appendChild(tr);
+      fragment.appendChild(tr);
     }
+    if (rows.length > limit) {
+      const rest = rows.length - limit;
+      const tr = rootDoc.createElement('tr');
+      const td = rootDoc.createElement('td');
+      td.colSpan = 11;
+      td.className = 'crow-show-more-cell';
+      const more = rootDoc.createElement('button');
+      more.type = 'button';
+      more.className = 'crow-show-more';
+      more.setAttribute('data-action', 'show-more');
+      more.textContent = `Show ${Math.min(PANEL_RENDER_STEP, rest).toLocaleString('en-US')} more (${rest.toLocaleString('en-US')} not shown)`;
+      td.appendChild(more);
+      tr.appendChild(td);
+      fragment.appendChild(tr);
+    }
+    tbody.appendChild(fragment);
     if (highlightRow && typeof highlightRow.scrollIntoView === 'function') {
       try {
         highlightRow.scrollIntoView({ block: 'nearest' });
@@ -3188,11 +3332,19 @@
     if (Number(item.postsAnalyzed) > 0) metaParts.push(`${item.postsAnalyzed} reel${Number(item.postsAnalyzed) === 1 ? '' : 's'}`);
     const src = sourceLabel(item.dataSource);
     if (src) metaParts.push(src);
-    const ago = timeAgo(item.editedAt || item.scrapedAt);
+    const ago = timeAgo(item.editedAt || item.scrapedAt || item.importedAt);
     if (ago) metaParts.push(ago);
     const metaText = rootDoc.createElement('span');
     metaText.textContent = metaParts.join(' · ');
     meta.appendChild(metaText);
+    if (item.dataSource === 'import') {
+      const imported = rootDoc.createElement('span');
+      imported.className = 'crow-flag crow-flag-imported';
+      imported.textContent = '⤓ imported';
+      const when = Date.parse(item.importedAt || '');
+      imported.title = `Imported from ${item.importedFrom || 'a file'}${Number.isFinite(when) ? ` on ${new Date(when).toLocaleString()}` : ''}.\nPress ↻ to scrape it fresh on Instagram.`;
+      meta.appendChild(imported);
+    }
     if (item.manuallyEdited) {
       const edited = rootDoc.createElement('span');
       edited.className = 'crow-flag crow-flag-edited';
@@ -3315,6 +3467,76 @@
   // --------------------------------------------------------------------------
   // Edit & fresh re-scrape
   // --------------------------------------------------------------------------
+
+  /** Fills the panel's "show" filter with the list's sources; hidden until a file was imported. */
+  function updatePanelSourceFilter(all, rootDoc = document) {
+    const wrap = rootDoc.getElementById('crow-source-wrap');
+    const sel = rootDoc.getElementById('crow-source');
+    if (!wrap || !sel) return;
+    const sources = Core.summarizeProfileSources(all);
+    const files = sources.filter((s) => s.kind === 'import');
+    if (files.length === 0) {
+      wrap.hidden = true;
+      panelState.source = 'all';
+      panelState.sourceSignature = '';
+      sel.textContent = '';
+      return;
+    }
+    const scraped = sources.find((s) => s.kind === 'scraped');
+    const importedCount = files.reduce((n, f) => n + f.count, 0);
+    const options = [['all', `All (${all.length})`], ['scraped', `Scraped here (${scraped ? scraped.count : 0})`]];
+    if (files.length > 1) options.push(['imported', `All imported (${importedCount})`]);
+    files.forEach((f) => options.push([f.key, `⤓ ${f.label} (${f.count})`]));
+    if (!options.some(([key]) => key === panelState.source)) panelState.source = 'all';
+    const signature = JSON.stringify(options);
+    if (signature !== panelState.sourceSignature) {
+      panelState.sourceSignature = signature;
+      sel.textContent = '';
+      options.forEach(([value, label]) => {
+        const opt = rootDoc.createElement('option');
+        opt.value = value;
+        opt.textContent = label;
+        sel.appendChild(opt);
+      });
+    }
+    sel.value = panelState.source;
+    wrap.hidden = false;
+  }
+
+  /** Reads Excel / CSV files, shows the import preview and saves what the user confirms. */
+  async function importProfilesFromFiles(files, rootDoc = document, busyBtn = null) {
+    const Importer = typeof window !== 'undefined' ? window.CrowImporter : null;
+    const list = Array.from(files || []);
+    if (!Importer || list.length === 0) return;
+    const names = list.map((f) => f.name);
+    const from = names.length === 1 ? names[0] : `${names.length} files`;
+    try {
+      await Importer.importFiles({
+        doc: rootDoc,
+        Core,
+        files: list,
+        getExisting: getStoredProfiles,
+        onPickOther: () => Importer.pickFiles(rootDoc).then((next) => importProfilesFromFiles(next, rootDoc, busyBtn)),
+        onBusy: (busy) => {
+          if (busyBtn) busyBtn.disabled = busy;
+          if (busy) showPanelStatus(`Reading ${from}…`, 'info', rootDoc);
+          else hidePanelStatus(rootDoc);
+        },
+        save: async (choice) => {
+          const plan = await saveImportedProfiles(choice);
+          panelState.renderLimit = PANEL_RENDER_STEP;
+          await renderInPagePanelList(plan.list, rootDoc);
+          const message = choice.mode === 'replace'
+            ? `Replaced the list with ${plan.total} profile(s) from ${from}.`
+            : `Imported from ${from}: ${plan.added} new${plan.updated ? ` · ${plan.updated} updated` : ''}${plan.unchanged ? ` · ${plan.unchanged} already in the list` : ''}.`;
+          showToast(message, 'success', rootDoc);
+          return plan;
+        }
+      });
+    } catch (err) {
+      showPanelStatus((err && err.message) || String(err), 'error', rootDoc);
+    }
+  }
 
   async function openProfileEditor(username, rootDoc = document) {
     const Editor = typeof window !== 'undefined' ? window.CrowEditor : null;

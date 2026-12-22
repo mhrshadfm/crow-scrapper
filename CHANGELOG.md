@@ -1,5 +1,47 @@
 # Changelog
 
+## v1.3.1 — Hidden like counts no longer lower the ER
+
+### Bug fixes
+- **Hidden likes were averaged in as 0:** when a creator hides the like count of a Reel, that Reel was counted as having no likes, which pulled AV LIKE, ER and Likes/Comment down without any warning (3 hidden Reels out of 6 cut the like average in half). Such Reels are now left out of the like average; their views and comments still count. A real 0 is still counted as 0.
+- The row is flagged **⚠ check** and says how many Reels hide their likes. If all of them do, it says that AV LIKE is unknown and ER counts comments only.
+- **✎ Edit** shows `hidden` instead of `0` for those Reels. Type the real number to include it in the average.
+- When Instagram reports the likes as hidden, a number read from the page tile is no longer used as the likes (it is the comment count).
+
+### Action needed
+- Rows scraped with an older version keep their old numbers. **Re-scrape** a profile (↻) to get the corrected average.
+
+### Known limitation
+- If Instagram's API doesn't answer and a Reel tile shows a single number without an icon label, it can't be told apart from a like count and is still read as likes. Rows read from tiles are always flagged ⚠.
+
+## v1.3.0 — Import Excel / CSV files, full-page view, bug fixes
+
+### Import profiles from Excel or CSV
+- New **⤓ Import** button in the Instagram panel, the toolbar popup and the new full-page view; files can also be **dropped** on the list.
+- Reads **.xlsx / .xlsm** (built-in ZIP + DEFLATE reader, no libraries: shared strings, inline strings, percent-formatted cells, several sheets — the first sheet with a username column is used, title rows above the header are skipped) and **.csv / .tsv / .txt** (comma, semicolon, tab or pipe; Excel's `sep=` line; quoted cells with line breaks; UTF-8, UTF-16 and Windows-1256).
+- Columns are matched by name: Crow Scrapper's own export, common English names and Persian names (`آیدی`, `فالوور`, `نرخ تعامل`, `قیمت`, `شماره تماس`…). A file with no header that is just a list of usernames / profile links works too.
+- The file's ER / V.R. / Likes-per-comment are kept as written; missing ones are computed from the counts (a bare `0.052` next to counts that give 5.2% is read as 5.2%; a `0.00%` contradicted by the counts is ignored).
+- A **preview** shows per file: profiles found, duplicates merged, columns recognized, rows skipped and why (invalid username, empty, "Total"/"جمع" rows), and the first rows tagged *new* / *in list*.
+- **Add to my list** (default): new usernames are added; existing rows keep their scraped numbers and only an empty Price/REEL or ID/Phone is filled — or tick *Use the file's numbers* to overwrite them. **Replace my list** swaps the whole list.
+- Imported rows are tagged **⤓ imported** (file name and date on hover). Re-scraping one replaces it with fresh numbers and removes the tag.
+- New **source filter** (shown once a file was imported): all / scraped here / each imported file. With a filter on, Excel, CSV, Sync and **Clear shown** act on the rows shown.
+- Clear errors for old `.xls`, password-protected and damaged files ("Save As .xlsx or CSV UTF-8").
+- `unlimitedStorage` permission so large imported lists aren't cut off by Chrome's 10 MB storage quota.
+
+### Full-page view
+- **⤢** in the popup (and in the Instagram panel) opens the list in a browser tab: bigger table, search, sort, source filter and drag & drop import. The popup's Import button opens it too, because a file chooser closes the toolbar popup on several systems.
+- The popup gained the panel's sort options (newest, followers, ER, V.R., name, ⚠ first) next to the list order.
+- Long lists render the first rows and a **Show more** button, so the popup and the Instagram page stay fast with thousands of rows.
+
+### The list no longer opens by itself
+- Scraping a profile (or a ↻ fresh re-scrape) **no longer pops the list open** over Instagram. The result appears in a short toast next to the crow icon (green ✓, orange ⚠ when the row needs a check, red for errors) and the icon's count pulses.
+- Every new page starts with **just the crow icon**. Before, opening the list once — or any scrape, which opened it automatically — was remembered, so every new profile page opened the full list and you had to minimize it again. The list only opens when you click the icon.
+
+### Bug fixes
+- **Google Sheet formula injection through Price/REEL:** a price starting with `=`, `+`, `-` or `@` (e.g. `=IMPORTDATA(…)`) was written to the sheet with `USER_ENTERED` / by the Apps Script and ran as a formula. It is now stored as text (Sheets API mode immediately; **re-copy and redeploy the Apps Script** for Web App mode). Exports were already safe.
+- **Popup lost edits / could wipe the list:** popup edits (price, ID/phone, delete, edit dialog) were read-modify-write cycles that weren't serialized, so two quick edits could overwrite each other; and a failed storage read was treated as an empty list, so the next save could replace every stored profile with one row. Writes are now queued and storage errors are reported instead.
+- The popup said Excel exports had "9 columns"; they have 10 (with ID/Phone).
+
 ## v1.2.0 — Edit & fix rows, ID/Phone column, new top panel
 
 ### Fix wrongly scraped profiles

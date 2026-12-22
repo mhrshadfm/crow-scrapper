@@ -1,0 +1,14 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.log
+.vscode/
+.idea/
+
+# Release archives (attach to GitHub Releases instead of committing to git source tree)
+Crow-Scrapper-*.zip
+
+# Dependencies (if any added later)
+node_modules/
+

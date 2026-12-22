@@ -1,4 +1,4 @@
-/* Crow Scrapper (by @mhrshadfm) — toolbar popup (v1.2.0) */
+/* Crow Scrapper (by @mhrshadfm) — toolbar popup + full view (v1.3.0) */
 
 :root {
   --bg: #0d0f17;
@@ -762,4 +762,136 @@ body {
 
 .owner-footer-credit {
   white-space: nowrap;
+}
+
+/* ---------- v1.3: import, filters, full view ---------- */
+
+.popup-container {
+  position: relative;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-icon {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.btn-import {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+}
+
+.btn-import:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.view-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.mini-select {
+  height: 26px;
+  max-width: 210px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #161926;
+  color: var(--text);
+  font: 600 11.5px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  outline: none;
+  cursor: pointer;
+}
+
+.mini-select:focus {
+  border-color: rgba(139, 92, 246, 0.7);
+}
+
+.flag-imported {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  cursor: help;
+}
+
+.show-more-cell {
+  padding: 10px !important;
+  text-align: center !important;
+}
+
+.show-more-btn {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c4b5fd;
+  font: 700 12px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  cursor: pointer;
+}
+
+.show-more-btn:hover {
+  background: rgba(139, 92, 246, 0.14);
+}
+
+.drop-hint {
+  display: none;
+}
+
+/* Full-page view: the same list in a browser tab (opened from the popup's ⤢ / Import button) */
+body.view-full {
+  width: auto;
+  min-height: 100vh;
+}
+
+body.view-full .popup-only {
+  display: none !important;
+}
+
+body.view-full .popup-container {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 22px 24px;
+  min-height: 100vh;
+}
+
+body.view-full .brand h1 {
+  font-size: 20px;
+}
+
+body.view-full .table-scroll {
+  max-height: calc(100vh - 300px);
+  min-height: 260px;
+}
+
+body.view-full .results-table {
+  min-width: 100%;
+}
+
+body.view-full .drop-hint {
+  display: inline;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+body.view-full .search-box {
+  max-width: 420px;
+}
+
+@keyframes crow-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  50% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
+}
+
+.btn-pulse {
+  animation: crow-pulse 1.2s ease-in-out 5;
 }

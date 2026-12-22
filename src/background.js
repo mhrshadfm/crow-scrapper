@@ -113,6 +113,22 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       return true;
     }
 
+    if (message.type === 'OPEN_FULL_VIEW') {
+      // The in-page panel can't open extension pages itself: open the full-page list for it.
+      // Only this extension's own page is ever opened, whatever the message carries.
+      const url = chrome.runtime.getURL('src/popup.html?view=full');
+      const create = { url, active: true };
+      if (_sender && _sender.tab && typeof _sender.tab.index === 'number') {
+        create.index = _sender.tab.index + 1;
+        if (typeof _sender.tab.windowId === 'number') create.windowId = _sender.tab.windowId;
+      }
+      chrome.tabs.create(create, () => {
+        const err = chrome.runtime.lastError;
+        sendResponse(err ? { ok: false, error: err.message } : { ok: true });
+      });
+      return true;
+    }
+
     return false;
   });
 }

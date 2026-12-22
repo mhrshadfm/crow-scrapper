@@ -347,6 +347,7 @@
    *   shortcode: string,
    *   views: number,
    *   likes: number,
+   *   likesHidden: boolean,
    *   comments: number,
    *   isPinned: boolean,
    *   isReel: boolean,
@@ -423,6 +424,17 @@
     } else if (base.likes !== undefined) {
       rawLikes = base.likes;
     }
+    // Creators can hide the like count: Instagram then sends -1 (or no value) instead of a number.
+    // That means "unknown", not zero likes, so it must not be averaged in as 0.
+    const likes = parseCount(rawLikes);
+    const likesHidden = likes === 0 && Boolean(
+      node.likesHidden === true ||
+      base.likesHidden === true ||
+      node.like_and_view_counts_disabled === true ||
+      base.like_and_view_counts_disabled === true ||
+      rawLikes === null ||
+      Number(rawLikes) < 0
+    );
 
     let rawComments = 0;
     if (node.comments !== undefined) {
@@ -494,7 +506,8 @@
       views: parsedViews,
       viewsFormatted: formatCompactCount(parsedViews),
       hasReliableViews,
-      likes: parseCount(rawLikes),
+      likes,
+      likesHidden,
       comments: parseCount(rawComments),
       isPinned: Boolean(pinned),
       isReel: Boolean(isReel),
@@ -591,7 +604,7 @@
    * Calculates engagement & view rate metrics for a profile based on up to 6 recent non-pinned reels/posts.
    * Formulas:
    * - AV VIEW = Math.round(sum(views) / count), formatted in K/M style via formatCompactCount
-   * - AV LIKE = Math.round(sum(likes) / count)
+   * - AV LIKE = Math.round(sum(likes) / count of reels whose likes aren't hidden)
    * - AV COMMENTS = Math.round(sum(comments) / count)
    * - ER (%) = ((AV LIKE + AV COMMENTS) / followers) * 100, rounded to 2 decimal places
    * - V.R. (%) = (AV VIEW / followers) * 100, rounded to 2 decimal places
@@ -646,6 +659,7 @@
         url: buildPostUrl(post.shortcode, post.isReel),
         views: viewsSuspect ? 0 : views,
         likes,
+        likesHidden: Boolean(post.likesHidden) && likes === 0,
         comments,
         isReel: Boolean(post.isReel),
         timestamp: Number(post.timestamp) || 0,
@@ -680,6 +694,9 @@
       reels,
       dataSource: typeof safeInput.dataSource === 'string' ? safeInput.dataSource : '',
       apiNote: typeof safeInput.apiNote === 'string' ? safeInput.apiNote : '',
+      // A fresh scrape replaces a row that came from an imported file: clear the file tag.
+      importedFrom: '',
+      importedAt: '',
       manuallyEdited: false,
       editedAt: '',
       scrapedAt: new Date().toISOString()
@@ -698,10 +715,15 @@
     return `https://www.instagram.com/${isReel ? 'reel' : 'p'}/${code}/`;
   }
 
+  /** True when the creator hid this reel's like count (its likes are unknown, not zero). */
+  function hasHiddenLikes(reel) {
+    return Boolean(reel && reel.likesHidden === true && !(Number(reel.likes) > 0));
+  }
+
   /**
    * Averages views / likes / comments over the reels that are not excluded. Views are averaged
-   * only over reels whose play count is known (> 0).
-   * @param {Array<{views:number, likes:number, comments:number, excluded?:boolean}>} reels
+   * only over reels whose play count is known (> 0), likes only over reels that don't hide them.
+   * @param {Array<{views:number, likes:number, likesHidden?:boolean, comments:number, excluded?:boolean}>} reels
    */
   function computeReelAverages(reels) {
     const used = (Array.isArray(reels) ? reels : []).filter((r) => r && !r.excluded);
@@ -710,13 +732,15 @@
     const totalLikes = used.reduce((acc, r) => acc + (Number(r.likes) || 0), 0);
     const totalComments = used.reduce((acc, r) => acc + (Number(r.comments) || 0), 0);
     const withViews = used.filter((r) => (Number(r.views) || 0) > 0).length;
+    const withLikes = used.filter((r) => !hasHiddenLikes(r)).length;
     return {
       count,
+      likesKnownCount: withLikes,
       totalViews,
       totalLikes,
       totalComments,
       avgViews: withViews > 0 ? Math.round(totalViews / withViews) : 0,
-      avgLikes: count > 0 ? Math.round(totalLikes / count) : 0,
+      avgLikes: withLikes > 0 ? Math.round(totalLikes / withLikes) : 0,
       avgComments: count > 0 ? Math.round(totalComments / count) : 0
     };
   }
@@ -740,10 +764,12 @@
 
     const totalLikes = totals && Number(totals.totalLikes) ? Number(totals.totalLikes) : 0;
     const totalComments = totals && Number(totals.totalComments) ? Number(totals.totalComments) : 0;
+    // Likes may cover fewer reels than comments (hidden likes): scale so both are per reel.
+    const likesScale = totals && totals.likesKnownCount > 0 ? totals.count / totals.likesKnownCount : 1;
     const lpcRaw = avgComments > 0
       ? avgLikes / avgComments
       : totalComments > 0
-        ? totalLikes / totalComments
+        ? (totalLikes * likesScale) / totalComments
         : 0;
     const likesPerComment = Number.isFinite(lpcRaw) ? Math.round(lpcRaw * 10) / 10 : 0;
 
@@ -788,6 +814,7 @@
           ...r,
           views: num(r.views, 0),
           likes: num(r.likes, 0),
+          likesHidden: Boolean(r.likesHidden) && num(r.likes, 0) === 0,
           comments: num(r.comments, 0),
           excluded: Boolean(r.excluded),
           viewsSuspect: false
@@ -846,6 +873,15 @@
     if ((Number(p.er) || 0) > QUALITY_LIMITS.maxPlausibleEr) issues.push('ER is unusually high.');
     if (Array.isArray(p.reels) && p.reels.some((r) => r && r.viewsSuspect)) {
       issues.push('Some reel view counts looked wrong and were ignored.');
+    }
+    const usedReels = Array.isArray(p.reels) ? p.reels.filter((r) => r && !r.excluded) : [];
+    const hiddenLikes = usedReels.filter(hasHiddenLikes).length;
+    if (hiddenLikes > 0 && hiddenLikes < usedReels.length) {
+      issues.push(
+        `Likes are hidden on ${hiddenLikes} of ${usedReels.length} reels — AV LIKE and ER use the other ${usedReels.length - hiddenLikes}.`
+      );
+    } else if (hiddenLikes > 0 && avgLikes <= 0) {
+      issues.push('Likes are hidden on every reel — AV LIKE is unknown and ER counts comments only.');
     }
     if (p.dataSource === 'tiles') {
       issues.push(
@@ -1569,8 +1605,11 @@
     const avgComments = Math.round(Number(item.avgComments) || 0);
     const likesPerComment = Math.round((Number(item.likesPerComment) || 0) * 10) / 10;
 
+    // The extension's own copy is neutralized like ID/Phone: a Price/REEL such as
+    // "=IMPORTDATA(…)" (typed, or coming from an imported file) must never run as a formula in
+    // the user's sheet (USER_ENTERED evaluates it).
     const ownPrice = item.pricePerReel !== undefined && item.pricePerReel !== null
-      ? String(item.pricePerReel).trim()
+      ? toSheetTextValue(item.pricePerReel)
       : '';
     const existingPrice = fallbackPricePerReel !== undefined && fallbackPricePerReel !== null
       ? String(fallbackPricePerReel).trim()
@@ -1864,6 +1903,8 @@
       '      var prevPrice = existingMap[uKey] ? existingMap[uKey].pricePerReel : "";',
       '      // A price typed in the sheet wins; otherwise use the one from the extension.',
       '      var price = String(prevPrice || item.pricePerReel || "").trim();',
+      '      // Same for Price/REEL: a value like "=IMPORTDATA(…)" is stored as text, never run.',
+      '      if (/^[=+\\-@]/.test(price)) price = "\'" + price;',
       '      var prevContact = existingMap[uKey] ? existingMap[uKey].contactInfo : "";',
       '      var contact = String(prevContact || item.contactInfo || "").trim();',
       '      // Leading apostrophe = store as text, so "+98 912 …" is not evaluated as a formula.',
@@ -2123,6 +2164,1072 @@
     };
   }
 
+  // ============================================================================
+  // Import (v1.3): read .xlsx / .csv files made somewhere else (another computer,
+  // a teammate's export, a Google Sheet download) into the profile list.
+  // Zero dependencies: a small ZIP + DEFLATE reader and a minimal OOXML parser.
+  // ============================================================================
+
+  const IMPORT_MAX_ROWS = 50000;
+  const IMPORT_MAX_BYTES = 40 * 1024 * 1024;
+
+  // ---------- DEFLATE (RFC 1951) decoder -------------------------------------
+
+  const INFLATE_LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const INFLATE_LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const INFLATE_DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  const INFLATE_DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const INFLATE_CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+  /** Canonical Huffman table: number of codes per bit length + symbols in code order. */
+  function buildHuffmanTable(lengths, offset, count) {
+    const counts = new Uint16Array(16);
+    const symbols = new Uint16Array(count);
+    for (let i = 0; i < count; i++) counts[lengths[offset + i]]++;
+    counts[0] = 0;
+    const next = new Uint16Array(16);
+    for (let len = 1; len < 16; len++) next[len] = next[len - 1] + counts[len - 1];
+    for (let i = 0; i < count; i++) {
+      const len = lengths[offset + i];
+      if (len) symbols[next[len]++] = i;
+    }
+    return { counts, symbols };
+  }
+
+  const FIXED_HUFFMAN = (function () {
+    const lit = new Uint8Array(288);
+    for (let i = 0; i < 144; i++) lit[i] = 8;
+    for (let i = 144; i < 256; i++) lit[i] = 9;
+    for (let i = 256; i < 280; i++) lit[i] = 7;
+    for (let i = 280; i < 288; i++) lit[i] = 8;
+    const dist = new Uint8Array(30).fill(5);
+    return { lit: buildHuffmanTable(lit, 0, 288), dist: buildHuffmanTable(dist, 0, 30) };
+  })();
+
+  function inflateReadBits(s, n) {
+    if (n === 0) return 0;
+    while (s.bitCount < n) {
+      if (s.pos >= s.src.length) throw new Error('The compressed data ended too early (damaged file).');
+      s.bitBuf |= s.src[s.pos++] << s.bitCount;
+      s.bitCount += 8;
+    }
+    const val = s.bitBuf & ((1 << n) - 1);
+    s.bitBuf >>>= n;
+    s.bitCount -= n;
+    return val;
+  }
+
+  function inflateDecodeSymbol(s, table) {
+    let base = 0;
+    let offs = 0;
+    for (let len = 1; len < 16; len++) {
+      offs = 2 * offs + inflateReadBits(s, 1);
+      const c = table.counts[len];
+      if (offs < c) return table.symbols[base + offs];
+      base += c;
+      offs -= c;
+    }
+    throw new Error('Invalid compressed data (bad Huffman code).');
+  }
+
+  function inflateReadDynamicTables(s) {
+    const hlit = inflateReadBits(s, 5) + 257;
+    const hdist = inflateReadBits(s, 5) + 1;
+    const hclen = inflateReadBits(s, 4) + 4;
+    const codeLengths = new Uint8Array(19);
+    for (let i = 0; i < hclen; i++) codeLengths[INFLATE_CODE_LENGTH_ORDER[i]] = inflateReadBits(s, 3);
+    const codeTable = buildHuffmanTable(codeLengths, 0, 19);
+    const total = hlit + hdist;
+    const lengths = new Uint8Array(total);
+    let n = 0;
+    while (n < total) {
+      const sym = inflateDecodeSymbol(s, codeTable);
+      if (sym < 16) {
+        lengths[n++] = sym;
+        continue;
+      }
+      let value = 0;
+      let repeat;
+      if (sym === 16) {
+        if (n === 0) throw new Error('Invalid compressed data (repeat with no previous length).');
+        value = lengths[n - 1];
+        repeat = 3 + inflateReadBits(s, 2);
+      } else if (sym === 17) {
+        repeat = 3 + inflateReadBits(s, 3);
+      } else {
+        repeat = 11 + inflateReadBits(s, 7);
+      }
+      if (n + repeat > total) throw new Error('Invalid compressed data (code lengths overflow).');
+      while (repeat-- > 0) lengths[n++] = value;
+    }
+    return { lit: buildHuffmanTable(lengths, 0, hlit), dist: buildHuffmanTable(lengths, hlit, hdist) };
+  }
+
+  /**
+   * Decompresses raw DEFLATE data (ZIP compression method 8).
+   * @param {Uint8Array|ArrayBuffer} input
+   * @param {number} [expectedSize] uncompressed size when known (pre-allocates the output)
+   * @returns {Uint8Array}
+   */
+  function inflateRaw(input, expectedSize) {
+    const src = input instanceof Uint8Array ? input : new Uint8Array(input);
+    let out = new Uint8Array(expectedSize > 0 ? expectedSize : Math.max(1024, src.length * 4));
+    let outLen = 0;
+    const ensure = (extra) => {
+      if (outLen + extra <= out.length) return;
+      let size = out.length * 2;
+      while (size < outLen + extra) size *= 2;
+      const bigger = new Uint8Array(size);
+      bigger.set(out.subarray(0, outLen));
+      out = bigger;
+    };
+    const s = { src, pos: 0, bitBuf: 0, bitCount: 0 };
+
+    let isFinal = 0;
+    do {
+      isFinal = inflateReadBits(s, 1);
+      const type = inflateReadBits(s, 2);
+      if (type === 0) {
+        // Stored block: skip to the next byte boundary (fewer than 8 bits are ever buffered).
+        s.bitBuf = 0;
+        s.bitCount = 0;
+        if (s.pos + 4 > src.length) throw new Error('The compressed data ended too early (damaged file).');
+        const len = src[s.pos] | (src[s.pos + 1] << 8);
+        const nlen = src[s.pos + 2] | (src[s.pos + 3] << 8);
+        if (len !== (~nlen & 0xffff)) throw new Error('Invalid compressed data (stored block length).');
+        s.pos += 4;
+        if (s.pos + len > src.length) throw new Error('The compressed data ended too early (damaged file).');
+        ensure(len);
+        out.set(src.subarray(s.pos, s.pos + len), outLen);
+        outLen += len;
+        s.pos += len;
+      } else if (type === 1 || type === 2) {
+        const tables = type === 1 ? FIXED_HUFFMAN : inflateReadDynamicTables(s);
+        for (;;) {
+          const sym = inflateDecodeSymbol(s, tables.lit);
+          if (sym < 256) {
+            ensure(1);
+            out[outLen++] = sym;
+          } else if (sym === 256) {
+            break;
+          } else {
+            const li = sym - 257;
+            if (li >= 29) throw new Error('Invalid compressed data (length code).');
+            const length = INFLATE_LENGTH_BASE[li] + inflateReadBits(s, INFLATE_LENGTH_EXTRA[li]);
+            const di = inflateDecodeSymbol(s, tables.dist);
+            if (di >= 30) throw new Error('Invalid compressed data (distance code).');
+            const dist = INFLATE_DIST_BASE[di] + inflateReadBits(s, INFLATE_DIST_EXTRA[di]);
+            if (dist > outLen) throw new Error('Invalid compressed data (distance too far back).');
+            ensure(length);
+            for (let i = 0; i < length; i++) {
+              out[outLen] = out[outLen - dist];
+              outLen++;
+            }
+          }
+        }
+      } else {
+        throw new Error('Invalid compressed data (block type 3).');
+      }
+    } while (!isFinal);
+
+    return out.subarray(0, outLen);
+  }
+
+  // ---------- ZIP container ---------------------------------------------------
+
+  function utf8BytesToString(bytes) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(bytes);
+    return Buffer.from(bytes).toString('utf8');
+  }
+
+  /**
+   * Lists the files inside a ZIP archive (an .xlsx is a ZIP of XML files).
+   * @param {Uint8Array|ArrayBuffer} input
+   * @returns {{ names: string[], has: (name: string) => boolean, read: (name: string) => Uint8Array, readText: (name: string) => string }}
+   */
+  function readZipArchive(input) {
+    const data = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    let eocd = -1;
+    for (let i = data.length - 22; i >= 0 && i >= data.length - 22 - 0xffff; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error('This file is not a valid .xlsx workbook (its ZIP directory is missing — the file may be damaged).');
+    const count = view.getUint16(eocd + 10, true);
+    const dirOffset = view.getUint32(eocd + 16, true);
+    if (dirOffset === 0xffffffff || count === 0xffff) {
+      throw new Error('This workbook is too large (ZIP64) — save it as CSV and import that instead.');
+    }
+
+    const entries = new Map();
+    let p = dirOffset;
+    for (let i = 0; i < count; i++) {
+      if (p + 46 > data.length || view.getUint32(p, true) !== 0x02014b50) {
+        throw new Error('This .xlsx file is damaged (bad ZIP directory).');
+      }
+      const flags = view.getUint16(p + 8, true);
+      const method = view.getUint16(p + 10, true);
+      const compSize = view.getUint32(p + 20, true);
+      const size = view.getUint32(p + 24, true);
+      const nameLen = view.getUint16(p + 28, true);
+      const extraLen = view.getUint16(p + 30, true);
+      const commentLen = view.getUint16(p + 32, true);
+      const localOffset = view.getUint32(p + 42, true);
+      const name = utf8BytesToString(data.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/').replace(/^\/+/, '');
+      entries.set(name.toLowerCase(), { name, flags, method, compSize, size, localOffset });
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+
+    function find(name) {
+      return entries.get(String(name || '').replace(/^\/+/, '').toLowerCase()) || null;
+    }
+
+    function read(name) {
+      const e = find(name);
+      if (!e) throw new Error(`"${name}" is missing from the workbook.`);
+      if (e.flags & 1) throw new Error('This workbook is password-protected — remove the password (or save as CSV) and import again.');
+      const lo = e.localOffset;
+      if (lo + 30 > data.length || view.getUint32(lo, true) !== 0x04034b50) {
+        throw new Error('This .xlsx file is damaged (bad ZIP entry).');
+      }
+      const start = lo + 30 + view.getUint16(lo + 26, true) + view.getUint16(lo + 28, true);
+      const raw = data.subarray(start, start + e.compSize);
+      if (e.method === 0) return raw;
+      if (e.method === 8) return inflateRaw(raw, e.size);
+      throw new Error(`Unsupported compression in the workbook (method ${e.method}) — save it as CSV and import that instead.`);
+    }
+
+    return {
+      names: Array.from(entries.values()).map((e) => e.name),
+      has: (name) => Boolean(find(name)),
+      read,
+      readText: (name) => utf8BytesToString(read(name))
+    };
+  }
+
+  // ---------- Minimal OOXML (.xlsx) parsing ------------------------------------
+
+  function decodeXmlText(str) {
+    return String(str || '')
+      .replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m, ent) => {
+        const e = ent.toLowerCase();
+        if (e === 'amp') return '&';
+        if (e === 'lt') return '<';
+        if (e === 'gt') return '>';
+        if (e === 'quot') return '"';
+        if (e === 'apos') return "'";
+        const code = e.startsWith('#x') ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : m;
+      })
+      // OOXML escapes control characters in strings as _xHHHH_.
+      .replace(/_x([0-9a-f]{4})_/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+
+  /** Drops namespace prefixes from element names (<x:row> → <row>) so one set of patterns fits all writers. */
+  function stripXmlPrefixes(xml) {
+    return String(xml || '').replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, '<$1');
+  }
+
+  function parseXmlAttributes(str) {
+    const attrs = {};
+    const re = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    let m;
+    while ((m = re.exec(str || ''))) {
+      attrs[m[1]] = decodeXmlText(m[2] !== undefined ? m[2] : m[3]);
+    }
+    return attrs;
+  }
+
+  /** Text of every <t> inside an <si> / <is> (rich-text runs joined; phonetic runs skipped). */
+  function readXmlRichText(xml) {
+    const clean = String(xml || '').replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+    let out = '';
+    const re = /<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g;
+    let m;
+    while ((m = re.exec(clean))) out += m[1] ? decodeXmlText(m[1]) : '';
+    return out;
+  }
+
+  function columnLettersToIndex(letters) {
+    let n = 0;
+    for (const ch of String(letters || '').toUpperCase()) {
+      if (ch < 'A' || ch > 'Z') break;
+      n = n * 26 + (ch.charCodeAt(0) - 64);
+    }
+    return n - 1;
+  }
+
+  function readSharedStrings(zip) {
+    const path = zip.has('xl/sharedStrings.xml') ? 'xl/sharedStrings.xml' : '';
+    if (!path) return [];
+    const xml = stripXmlPrefixes(zip.readText(path));
+    const out = [];
+    const re = /<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g;
+    let m;
+    while ((m = re.exec(xml))) out.push(m[1] ? readXmlRichText(m[1]) : '');
+    return out;
+  }
+
+  /** Which cell styles (cellXfs index) show numbers as percentages. */
+  function readPercentStyles(zip) {
+    if (!zip.has('xl/styles.xml')) return [];
+    const xml = stripXmlPrefixes(zip.readText('xl/styles.xml'));
+    const customPercent = new Set();
+    const fmtRe = /<numFmt\b([^>]*?)\/?>/g;
+    let m;
+    while ((m = fmtRe.exec(xml))) {
+      const a = parseXmlAttributes(m[1]);
+      // A % outside quoted literals ("…") makes it a percentage format.
+      if (String(a.formatCode || '').replace(/"[^"]*"/g, '').includes('%')) customPercent.add(Number(a.numFmtId));
+    }
+    const xfsBlock = (xml.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/) || [])[1] || '';
+    const out = [];
+    const xfRe = /<xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g;
+    while ((m = xfRe.exec(xfsBlock))) {
+      const id = Number(parseXmlAttributes(m[1]).numFmtId || 0);
+      out.push(id === 9 || id === 10 || customPercent.has(id));
+    }
+    return out;
+  }
+
+  /** Workbook sheets in tab order, with the path of each sheet's XML. */
+  function readWorkbookSheets(zip) {
+    const sheets = [];
+    if (zip.has('xl/workbook.xml')) {
+      const wb = stripXmlPrefixes(zip.readText('xl/workbook.xml'));
+      const rels = {};
+      if (zip.has('xl/_rels/workbook.xml.rels')) {
+        const relXml = stripXmlPrefixes(zip.readText('xl/_rels/workbook.xml.rels'));
+        const relRe = /<Relationship\b([^>]*?)\/?>/g;
+        let r;
+        while ((r = relRe.exec(relXml))) {
+          const a = parseXmlAttributes(r[1]);
+          if (a.Id && a.Target) rels[a.Id] = a.Target;
+        }
+      }
+      const sheetRe = /<sheet\b([^>]*?)\/?>/g;
+      let m;
+      while ((m = sheetRe.exec(wb))) {
+        const a = parseXmlAttributes(m[1]);
+        const relId = a['r:id'] || a.id || Object.keys(a).map((k) => (/:id$/i.test(k) ? a[k] : '')).find(Boolean) || '';
+        let target = rels[relId] || '';
+        if (!target) continue;
+        if (/^\w+:\/\//.test(target)) continue; // external link, not a sheet in this file
+        target = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+        // Resolve "xl/../x" style paths.
+        const parts = [];
+        for (const seg of target.split('/')) {
+          if (seg === '..') parts.pop();
+          else if (seg && seg !== '.') parts.push(seg);
+        }
+        sheets.push({ name: a.name || `Sheet${sheets.length + 1}`, path: parts.join('/'), hidden: /hidden/i.test(a.state || '') });
+      }
+    }
+    if (sheets.length === 0) {
+      zip.names
+        .filter((n) => /^xl\/worksheets\/[^/]+\.xml$/i.test(n))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+        .forEach((path, i) => sheets.push({ name: `Sheet${i + 1}`, path, hidden: false }));
+    }
+    return sheets.filter((s) => zip.has(s.path));
+  }
+
+  function formatPercentCellValue(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return String(raw);
+    const pct = Math.round(n * 100 * 1e6) / 1e6;
+    return `${pct}%`;
+  }
+
+  /** One worksheet's cells as text rows (rows[i] is spreadsheet row i + 1). */
+  function readWorksheetRows(xmlText, sharedStrings, percentStyles, maxRows) {
+    const xml = stripXmlPrefixes(xmlText);
+    const dataBlock = (xml.match(/<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/) || [])[1] || '';
+    const rows = [];
+    const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
+    const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+    let nextRow = 1;
+    let m;
+    while ((m = rowRe.exec(dataBlock))) {
+      const rowAttrs = parseXmlAttributes(m[1]);
+      const rowNum = Number(rowAttrs.r) > 0 ? Number(rowAttrs.r) : nextRow;
+      nextRow = rowNum + 1;
+      if (rowNum > maxRows) break;
+      const cells = [];
+      let nextCol = 0;
+      let c;
+      cellRe.lastIndex = 0;
+      const rowXml = m[2] || '';
+      while ((c = cellRe.exec(rowXml))) {
+        const a = parseXmlAttributes(c[1]);
+        const refCol = a.r ? columnLettersToIndex(a.r.replace(/\d+$/, '')) : -1;
+        const col = refCol >= 0 ? refCol : nextCol;
+        nextCol = col + 1;
+        if (col > 200) continue;
+        const inner = c[2] || '';
+        const vMatch = inner.match(/<v\b[^>]*>([\s\S]*?)<\/v>/);
+        const v = vMatch ? decodeXmlText(vMatch[1]) : '';
+        const type = a.t || 'n';
+        let value = '';
+        if (type === 's') {
+          value = sharedStrings[Number(v)] !== undefined ? sharedStrings[Number(v)] : '';
+        } else if (type === 'inlineStr') {
+          const is = inner.match(/<is\b[^>]*>([\s\S]*?)<\/is>/);
+          value = is ? readXmlRichText(is[1]) : v;
+        } else if (type === 'b') {
+          value = v === '1' ? 'TRUE' : v === '0' ? 'FALSE' : v;
+        } else if (type === 'e') {
+          value = '';
+        } else if (type === 'str' || type === 'd') {
+          value = v;
+        } else {
+          value = v !== '' && percentStyles[Number(a.s) || 0] ? formatPercentCellValue(v) : v;
+        }
+        if (!vMatch && type !== 'inlineStr') {
+          // No cached value (some generators): show a HYPERLINK's label / URL instead of nothing.
+          const f = inner.match(/<f\b[^>]*>([\s\S]*?)<\/f>/);
+          const formula = f ? decodeXmlText(f[1]) : '';
+          const link = formula.match(/^\s*HYPERLINK\s*\(\s*"([^"]*)"\s*(?:[,;]\s*"([^"]*)")?/i);
+          if (link) value = link[2] || link[1];
+        }
+        cells[col] = value;
+      }
+      for (let i = 0; i < cells.length; i++) if (cells[i] === undefined) cells[i] = '';
+      rows[rowNum - 1] = cells;
+    }
+    for (let i = 0; i < rows.length; i++) if (!rows[i]) rows[i] = [];
+    return rows;
+  }
+
+  /**
+   * Reads every sheet of an .xlsx / .xlsm workbook as rows of text.
+   * @param {Uint8Array|ArrayBuffer} bytes
+   * @returns {{ sheets: Array<{ name: string, hidden: boolean, rows: string[][] }> }}
+   */
+  function parseXlsxWorkbook(bytes, options) {
+    const maxRows = (options && options.maxRows) || IMPORT_MAX_ROWS + 50;
+    const zip = readZipArchive(bytes);
+    if (!zip.has('xl/workbook.xml') && !zip.names.some((n) => /^xl\/worksheets\//i.test(n))) {
+      throw new Error('This ZIP file is not an Excel workbook. Import an .xlsx or .csv file.');
+    }
+    const shared = readSharedStrings(zip);
+    const percentStyles = readPercentStyles(zip);
+    const sheets = readWorkbookSheets(zip).map((s) => ({
+      name: s.name,
+      hidden: s.hidden,
+      rows: readWorksheetRows(zip.readText(s.path), shared, percentStyles, maxRows)
+    }));
+    if (sheets.length === 0) throw new Error('No worksheet was found in this workbook.');
+    return { sheets };
+  }
+
+  // ---------- CSV -----------------------------------------------------------
+
+  /** Guesses the CSV separator from the first lines (comma, semicolon, tab or pipe). */
+  function detectCsvDelimiter(text) {
+    const candidates = [',', ';', '\t', '|'];
+    const lines = [];
+    let current = '';
+    let inQuotes = false;
+    for (let i = 0; i < text.length && lines.length < 6; i++) {
+      const ch = text[i];
+      if (ch === '"') inQuotes = !inQuotes;
+      if (!inQuotes && (ch === '\n' || ch === '\r')) {
+        if (current.trim()) lines.push(current);
+        current = '';
+        continue;
+      }
+      if (!inQuotes) current += ch;
+    }
+    if (current.trim() && lines.length < 6) lines.push(current);
+    if (lines.length === 0) return ',';
+    let best = ',';
+    let bestScore = 0;
+    for (const d of candidates) {
+      const counts = lines.map((l) => l.split(d).length - 1);
+      const first = counts[0];
+      if (first === 0) continue;
+      const consistent = counts.filter((c) => c === first).length;
+      const score = first * 10 + consistent;
+      if (score > bestScore) {
+        best = d;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Parses CSV text into rows (RFC 4180 quoting, CRLF/LF, BOM, Excel's "sep=;" hint).
+   * @param {string} text
+   * @param {string} [delimiter] auto-detected when omitted
+   * @returns {string[][]}
+   */
+  function parseCsvText(text, delimiter) {
+    let str = String(text || '');
+    if (str.charCodeAt(0) === 0xfeff) str = str.slice(1);
+    let delim = delimiter;
+    const sepHint = str.match(/^sep=(.)\r?\n/i);
+    if (sepHint) {
+      delim = sepHint[1];
+      str = str.slice(sepHint[0].length);
+    }
+    if (!delim) delim = detectCsvDelimiter(str);
+
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    let fieldStarted = false;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (str[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+        continue;
+      }
+      if (ch === '"' && !fieldStarted) {
+        inQuotes = true;
+        fieldStarted = true;
+      } else if (ch === delim) {
+        row.push(field);
+        field = '';
+        fieldStarted = false;
+      } else if (ch === '\r' || ch === '\n') {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = '';
+        fieldStarted = false;
+        if (ch === '\r' && str[i + 1] === '\n') i++;
+        if (rows.length > IMPORT_MAX_ROWS + 50) break;
+      } else {
+        field += ch;
+        fieldStarted = true;
+      }
+    }
+    if (field !== '' || row.length > 0 || fieldStarted) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  /** Bytes of a text file → string (UTF-8/UTF-16 with BOM, UTF-8, else Windows-1256 for Persian/Arabic Excel CSVs). */
+  function decodeTextFileBytes(input) {
+    const b = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const tryDecode = (label, bytes, fatal) => {
+      try {
+        return new TextDecoder(label, fatal ? { fatal: true } : undefined).decode(bytes);
+      } catch (_err) {
+        return null;
+      }
+    };
+    if (typeof TextDecoder === 'undefined') return Buffer.from(b).toString('utf8');
+    if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) return tryDecode('utf-8', b.subarray(3)) || '';
+    if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return tryDecode('utf-16le', b.subarray(2)) || '';
+    if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) return tryDecode('utf-16be', b.subarray(2)) || '';
+    const utf8 = tryDecode('utf-8', b, true);
+    if (utf8 !== null) return utf8;
+    return tryDecode('windows-1256', b) || tryDecode('utf-8', b) || '';
+  }
+
+  // ---------- Column mapping & profile building --------------------------------
+
+  const IMPORT_FIELDS = [
+    'username', 'followers', 'er', 'vr', 'avgViews', 'avgLikes', 'avgComments',
+    'likesPerComment', 'pricePerReel', 'contactInfo'
+  ];
+
+  const IMPORT_FIELD_LABELS = {
+    username: 'USERNAME',
+    followers: 'Follower',
+    er: 'ER',
+    vr: 'V.R.',
+    avgViews: 'AV VIEW',
+    avgLikes: 'AV LIKE',
+    avgComments: 'AV COMMENTS',
+    likesPerComment: 'LIKES PER COMMENT',
+    pricePerReel: 'Price/REEL',
+    contactInfo: 'ID/Phone'
+  };
+
+  // Header names are compared after normalizeImportHeader() (lowercase, letters/digits only).
+  const IMPORT_HEADER_ALIASES = {
+    username: [
+      'username', 'usernames', 'user', 'handle', 'instagram', 'instagramid', 'instagramhandle',
+      'instagramusername', 'instagramaccount', 'instagrampage', 'instagramlink', 'instagramurl',
+      'igusername', 'ighandle', 'igaccount', 'igid', 'account', 'accountname', 'profile', 'profilename',
+      'profilelink', 'profileurl', 'page', 'pagename', 'pageid', 'link', 'url',
+      'نامکاربری', 'یوزرنیم', 'یوزر', 'پیج', 'اکانت', 'حساب', 'آیدیپیج', 'ایدیپیج', 'لینکپیج', 'لینک', 'آدرسپیج'
+    ],
+    followers: [
+      'follower', 'followers', 'followercount', 'followerscount', 'nooffollowers', 'numberoffollowers', 'fans',
+      'فالوور', 'فالوئر', 'فالور', 'فالوورها', 'تعدادفالوور', 'دنبالکننده', 'دنبالکنندگان'
+    ],
+    er: [
+      'er', 'engagementrate', 'engagement', 'engagementratepercent', 'eng', 'engrate', 'erpercent',
+      'نرختعامل', 'تعامل', 'انگیجمنت', 'نرخانگیجمنت'
+    ],
+    vr: ['vr', 'viewrate', 'viewsrate', 'vrpercent', 'نرخبازدید', 'ویوریت'],
+    avgViews: [
+      'avview', 'avviews', 'avgview', 'avgviews', 'averageview', 'averageviews', 'avplays', 'avgplays',
+      'averageplays', 'views', 'view', 'plays', 'reelviews', 'میانگینبازدید', 'بازدید', 'ویو', 'میانگینویو'
+    ],
+    avgLikes: [
+      'avlike', 'avlikes', 'avglike', 'avglikes', 'averagelike', 'averagelikes', 'likes', 'like',
+      'میانگینلایک', 'لایک'
+    ],
+    avgComments: [
+      'avcomment', 'avcomments', 'avgcomment', 'avgcomments', 'averagecomment', 'averagecomments',
+      'comments', 'comment', 'میانگینکامنت', 'کامنت'
+    ],
+    likesPerComment: ['likespercomment', 'likepercomment', 'lpc', 'likescomment', 'likestocomments', 'likecommentratio'],
+    pricePerReel: [
+      'pricereel', 'priceperreel', 'price', 'pricereels', 'reelprice', 'cost', 'rate', 'fee',
+      'قیمت', 'قیمتریل', 'تعرفه', 'هزینه'
+    ],
+    contactInfo: [
+      'idphone', 'phone', 'phonenumber', 'contact', 'contactinfo', 'email', 'mail', 'mobile', 'whatsapp',
+      'telegram', 'number', 'تلفن', 'شماره', 'شمارهتماس', 'تماس', 'موبایل', 'آیدیتلفن', 'راهارتباطی', 'ایمیل'
+    ]
+  };
+  // "ID" / "آیدی" is the handle when there is no other username column, else the contact.
+  const AMBIGUOUS_ID_HEADERS = ['id', 'آیدی', 'ایدی'];
+
+  const IMPORT_HEADER_LOOKUP = (function () {
+    const map = new Map();
+    for (const field of IMPORT_FIELDS) {
+      for (const alias of IMPORT_HEADER_ALIASES[field] || []) map.set(alias, field);
+    }
+    return map;
+  })();
+
+  const NON_PROFILE_PATHS = new Set([
+    'p', 'reel', 'reels', 'tv', 'stories', 'explore', 'direct', 'accounts', 'about', 'legal', 'developer',
+    'privacy', 'terms', 'api', 'graphql', 'web', 'emails', 'session'
+  ]);
+  const SUMMARY_ROW_WORDS = new Set(['total', 'totals', 'sum', 'average', 'avg', 'mean', 'median', 'جمع', 'مجموع', 'میانگین']);
+
+  function normalizeLocaleDigits(str) {
+    return String(str || '')
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[٫٫]/g, '.')
+      .replace(/[٬٬]/g, ',');
+  }
+
+  function normalizeImportHeader(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/ي/g, 'ی') // Arabic yeh → Persian
+      .replace(/ك/g, 'ک') // Arabic kaf → Persian
+      .replace(/[ً-ٰٟ]/g, '') // Arabic diacritics
+      .replace(/[^a-z0-9؀-ۿ]+/g, '');
+  }
+
+  /**
+   * Cleans one imported cell: invisible marks, CSV text literals (="+98 …") and the apostrophe
+   * that exports put before formula-looking text.
+   */
+  function cleanImportedCell(raw) {
+    if (raw === null || raw === undefined) return '';
+    let s = String(raw).replace(/[​‎‏‪-‮⁦-⁩﻿]/g, '').trim();
+    const literal = s.match(/^="([\s\S]*)"$/);
+    if (literal) s = literal[1].replace(/""/g, '"').trim();
+    if (/^'[=+\-@]/.test(s)) s = s.slice(1);
+    return s;
+  }
+
+  /** "21.11%", "21,11 %", "21.11", "٪۲۱٫۱۱" → { value, hasPercent } (null when not a number). */
+  function parseImportedPercent(raw) {
+    const s = normalizeLocaleDigits(cleanImportedCell(raw)).replace(/[٪‰]/g, '%');
+    if (!s) return null;
+    const hasPercent = s.includes('%');
+    let num = s.replace(/[%\s ]/g, '');
+    if (num.includes(',') && !num.includes('.')) num = num.replace(',', '.');
+    else num = num.replace(/,/g, '');
+    if (!/^\d*\.?\d+(?:e[+-]?\d+)?$/i.test(num)) return null;
+    const value = Number(num);
+    return Number.isFinite(value) && value >= 0 ? { value, hasPercent } : null;
+  }
+
+  /**
+   * Picks the percentage for ER / V.R.: a value written with "%" is used as is (except a 0 that
+   * the row's own counts contradict); a bare fraction
+   * like 0.2111 (a percent cell saved without its format) is read as 21.11% when that matches the
+   * figure computed from the row's own counts better.
+   */
+  function resolveImportedPercent(parsed, computed) {
+    if (!parsed) return null;
+    let v = parsed.value;
+    // "0.00%" next to real counts is an empty export, not a measurement: keep the computed rate.
+    if (v === 0 && computed > 0) return null;
+    if (!parsed.hasPercent && v > 0 && v < 1.5 && computed > 0 &&
+      Math.abs(v * 100 - computed) < Math.abs(v - computed)) {
+      v *= 100;
+    }
+    return Number(v.toFixed(2));
+  }
+
+  function parseImportedDecimal(raw) {
+    const p = parseImportedPercent(String(cleanImportedCell(raw)).replace(/%/g, ''));
+    return p ? p.value : null;
+  }
+
+  function isValidInstagramUsername(name) {
+    return /^[A-Za-z0-9._]{1,30}$/.test(name) && !NON_PROFILE_PATHS.has(name.toLowerCase());
+  }
+
+  /** Maps the cells of a candidate header row to fields. */
+  function mapImportHeaderRow(cells) {
+    const columns = {};
+    const ambiguousId = [];
+    (Array.isArray(cells) ? cells : []).forEach((cell, idx) => {
+      const key = normalizeImportHeader(cell);
+      if (!key) return;
+      const field = IMPORT_HEADER_LOOKUP.get(key);
+      if (field && columns[field] === undefined) columns[field] = idx;
+      else if (!field && AMBIGUOUS_ID_HEADERS.includes(key)) ambiguousId.push(idx);
+    });
+    if (ambiguousId.length > 0) {
+      if (columns.username === undefined) columns.username = ambiguousId.shift();
+      if (ambiguousId.length > 0 && columns.contactInfo === undefined) columns.contactInfo = ambiguousId.shift();
+    }
+    return columns;
+  }
+
+  function looksLikeUsernameCell(raw) {
+    const s = cleanImportedCell(raw);
+    if (!s || /\s/.test(s.replace(/^\s+|\s+$/g, ''))) return false;
+    const u = extractCleanUsername(s);
+    return isValidInstagramUsername(u) && (/[a-z_.]/i.test(u) || /instagram\.com|^@/i.test(s));
+  }
+
+  /**
+   * Finds the header row and the column of every known field in a sheet.
+   * @returns {{ headerIndex: number, columns: object, headerless: boolean } | null}
+   */
+  function detectImportLayout(rows) {
+    const limit = Math.min(rows.length, 25);
+    for (let i = 0; i < limit; i++) {
+      const columns = mapImportHeaderRow(rows[i]);
+      if (columns.username !== undefined) return { headerIndex: i, columns, headerless: false };
+    }
+    // No header: accept a plain list of usernames / profile links in the first column.
+    const sample = rows.slice(0, 30).map((r) => (Array.isArray(r) ? r[0] : '')).filter((v) => cleanImportedCell(v));
+    if (sample.length > 0 && sample.filter(looksLikeUsernameCell).length / sample.length >= 0.6) {
+      return { headerIndex: -1, columns: { username: 0 }, headerless: true };
+    }
+    return null;
+  }
+
+  /**
+   * Builds a stored profile row from the values of one imported row. The file's ER / V.R. /
+   * likes-per-comment are kept as written; anything missing is computed from the counts.
+   */
+  function buildImportedProfile(values, meta) {
+    const v = values || {};
+    const m = meta || {};
+    const username = extractCleanUsername(cleanImportedCell(v.username));
+    const followers = parseCount(cleanImportedCell(v.followers));
+    const avgViews = parseCount(cleanImportedCell(v.avgViews));
+    const avgLikes = parseCount(cleanImportedCell(v.avgLikes));
+    const avgComments = parseCount(cleanImportedCell(v.avgComments));
+    const derived = deriveRateMetrics(followers, avgViews, avgLikes, avgComments, null);
+
+    const computedEr = followers > 0 && (avgLikes > 0 || avgComments > 0) ? derived.er : 0;
+    const computedVr = followers > 0 && avgViews > 0 ? derived.vr : 0;
+    const er = resolveImportedPercent(parseImportedPercent(v.er), computedEr);
+    if (er !== null) {
+      const bench = getErBenchmark(followers, er);
+      Object.assign(derived, {
+        er,
+        erFormatted: er.toFixed(2) + '%',
+        erBenchmark: bench.benchmark,
+        erBenchmarkFormatted: bench.formatted,
+        erBenchmarkTier: bench.tier,
+        erAboveBenchmark: bench.aboveBenchmark
+      });
+    }
+    const vr = resolveImportedPercent(parseImportedPercent(v.vr), computedVr);
+    if (vr !== null) {
+      const band = getViewRateBand(vr);
+      Object.assign(derived, { vr, vrFormatted: vr.toFixed(2) + '%', vrBand: band.band, vrBandRange: band.range });
+    }
+    const lpc = parseImportedDecimal(v.likesPerComment);
+    if (lpc !== null) derived.likesPerComment = Math.round(lpc * 10) / 10;
+
+    return {
+      username,
+      profileUrl: `https://www.instagram.com/${username}/`,
+      followers,
+      ...derived,
+      pricePerReel: cleanImportedCell(v.pricePerReel),
+      contactInfo: cleanImportedCell(v.contactInfo),
+      postsAnalyzed: 0,
+      pinnedSkipped: 0,
+      mostRecentSkipped: 0,
+      excludeMostRecent: false,
+      reels: [],
+      dataSource: 'import',
+      apiNote: '',
+      importedFrom: String(m.fileName || 'imported file'),
+      importedAt: m.importedAt || new Date().toISOString(),
+      manuallyEdited: false,
+      editedAt: '',
+      scrapedAt: ''
+    };
+  }
+
+  /**
+   * Turns the rows of one sheet into profile rows.
+   * @param {string[][]} rows
+   * @param {{ fileName?: string, importedAt?: string, sheetName?: string }} [meta]
+   */
+  function importProfilesFromRows(rows, meta) {
+    const list = Array.isArray(rows) ? rows : [];
+    const layout = detectImportLayout(list);
+    if (!layout) {
+      return {
+        ok: false,
+        error: 'No USERNAME column was found. The first row should have headers such as USERNAME, Follower, ER, V.R., AV VIEW … (or the first column should be a list of usernames / profile links).',
+        profiles: [],
+        skipped: [],
+        columns: [],
+        missingColumns: IMPORT_FIELDS.slice()
+      };
+    }
+    const columns = layout.columns;
+    const found = IMPORT_FIELDS.filter((f) => columns[f] !== undefined);
+    const profiles = [];
+    const skipped = [];
+    let dataRows = 0;
+    for (let i = layout.headerIndex + 1; i < list.length; i++) {
+      const row = Array.isArray(list[i]) ? list[i] : [];
+      if (!row.some((cell) => cleanImportedCell(cell))) continue;
+      const rawUser = cleanImportedCell(row[columns.username]);
+      if (!layout.headerless && normalizeImportHeader(rawUser) === normalizeImportHeader(list[layout.headerIndex][columns.username])) {
+        continue; // a repeated header row
+      }
+      dataRows++;
+      if (dataRows > IMPORT_MAX_ROWS) {
+        skipped.push({ row: i + 1, reason: `Only the first ${IMPORT_MAX_ROWS.toLocaleString('en-US')} rows are imported.` });
+        break;
+      }
+      if (!rawUser) {
+        skipped.push({ row: i + 1, reason: 'The username cell is empty.' });
+        continue;
+      }
+      if (SUMMARY_ROW_WORDS.has(normalizeImportHeader(rawUser))) {
+        skipped.push({ row: i + 1, reason: `"${rawUser}" looks like a summary row, not a profile.` });
+        continue;
+      }
+      const username = extractCleanUsername(rawUser);
+      if (!isValidInstagramUsername(username)) {
+        skipped.push({ row: i + 1, reason: `"${rawUser.slice(0, 40)}" is not a valid Instagram username.` });
+        continue;
+      }
+      const values = {};
+      for (const field of found) values[field] = row[columns[field]];
+      profiles.push(buildImportedProfile(values, meta));
+    }
+    const unique = deduplicateProfiles(profiles);
+    return {
+      ok: true,
+      headerless: layout.headerless,
+      headerRow: layout.headerIndex + 1,
+      profiles: unique,
+      duplicatesInFile: profiles.length - unique.length,
+      skipped,
+      columns: found,
+      missingColumns: IMPORT_FIELDS.filter((f) => columns[f] === undefined)
+    };
+  }
+
+  /**
+   * Reads an imported file (.xlsx / .xlsm / .csv / .tsv / .txt) and returns its profiles.
+   * Never throws: problems come back as { ok: false, error }.
+   * @param {Uint8Array|ArrayBuffer|string} input file bytes (or CSV text)
+   * @param {string} fileName
+   * @param {{ importedAt?: string }} [options]
+   */
+  function parseImportFile(input, fileName, options) {
+    const name = String(fileName || 'imported file');
+    const importedAt = (options && options.importedAt) || new Date().toISOString();
+    const base = { fileName: name, importedAt };
+    try {
+      let sheets;
+      let kind;
+      if (typeof input === 'string') {
+        kind = 'csv';
+        sheets = [{ name: name, hidden: false, rows: parseCsvText(input) }];
+      } else {
+        const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || []);
+        if (bytes.length === 0) throw new Error('The file is empty.');
+        if (bytes.length > IMPORT_MAX_BYTES) throw new Error('The file is larger than 40 MB.');
+        const lower = name.toLowerCase();
+        if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
+          kind = 'xlsx';
+          sheets = parseXlsxWorkbook(bytes).sheets;
+        } else if (bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) {
+          throw new Error('Old Excel 97-2003 (.xls) files and password-protected workbooks can\'t be read. In Excel use File → Save As → "Excel Workbook (.xlsx)" or "CSV UTF-8", then import that file.');
+        } else if (/\.(xlsx|xlsm|xltx)$/.test(lower)) {
+          throw new Error('This .xlsx file is damaged or is not really an Excel workbook.');
+        } else if (/\.(ods|numbers|pdf|json)$/.test(lower)) {
+          throw new Error('Only Excel (.xlsx) and CSV files can be imported. Save the file as .xlsx or CSV first.');
+        } else {
+          const text = decodeTextFileBytes(bytes);
+          const sample = text.slice(0, 4000);
+          if ((sample.match(/\u0000/g) || []).length > 4) {
+            throw new Error('This doesn\'t look like a CSV text file. Import an Excel (.xlsx) or CSV file.');
+          }
+          kind = 'csv';
+          sheets = [{ name: name, hidden: false, rows: parseCsvText(text) }];
+        }
+      }
+
+      // Use the first (visible) sheet that has a USERNAME column.
+      const ordered = sheets.filter((s) => !s.hidden).concat(sheets.filter((s) => s.hidden));
+      let firstError = '';
+      for (const sheet of ordered) {
+        const res = importProfilesFromRows(sheet.rows, { ...base, sheetName: sheet.name });
+        if (res.ok && (res.profiles.length > 0 || res.skipped.length > 0 || !res.headerless)) {
+          return { ...res, ...base, kind, sheetName: sheet.name, sheetCount: sheets.length };
+        }
+        if (!firstError) firstError = res.error || '';
+      }
+      return {
+        ok: false,
+        ...base,
+        kind,
+        error: firstError || 'No profiles were found in this file.',
+        profiles: [],
+        skipped: [],
+        columns: [],
+        missingColumns: IMPORT_FIELDS.slice()
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        ...base,
+        error: (err && err.message) || String(err),
+        profiles: [],
+        skipped: [],
+        columns: [],
+        missingColumns: IMPORT_FIELDS.slice()
+      };
+    }
+  }
+
+  /**
+   * Merges imported rows into the stored list.
+   * - mode 'merge' (default): new usernames are added; for usernames already in the list the
+   *   current row is kept and only an empty Price/REEL or ID/Phone is filled from the file — or,
+   *   with `overwrite`, the file's numbers replace the row (a typed Price/ID is kept when the file
+   *   has none; a file row without followers never wipes a scraped one).
+   * - mode 'replace': the list becomes the file's rows.
+   * @returns {{ list: object[], added: number, updated: number, unchanged: number, removed: number, total: number }}
+   */
+  function mergeImportedProfiles(existingList, importedList, options) {
+    const opts = options || {};
+    const existing = deduplicateProfiles(existingList);
+    const incoming = deduplicateProfiles(importedList);
+    if (opts.mode === 'replace') {
+      return { list: incoming, added: incoming.length, updated: 0, unchanged: 0, removed: existing.length, total: incoming.length };
+    }
+    const text = (v) => (v === undefined || v === null ? '' : String(v).trim());
+    const indexByKey = new Map(existing.map((p, i) => [normalizeUsernameKey(p.username), i]));
+    const list = existing.slice();
+    let added = 0;
+    let updated = 0;
+    let unchanged = 0;
+    for (const item of incoming) {
+      const key = normalizeUsernameKey(item.username);
+      if (!key) continue;
+      if (!indexByKey.has(key)) {
+        indexByKey.set(key, list.length);
+        list.push(item);
+        added++;
+        continue;
+      }
+      const idx = indexByKey.get(key);
+      const prev = list[idx];
+      const prevPrice = text(prev.pricePerReel);
+      const prevContact = text(prev.contactInfo);
+      if (opts.overwrite && Number(item.followers) > 0) {
+        list[idx] = {
+          ...item,
+          username: prev.username || item.username,
+          pricePerReel: text(item.pricePerReel) || prevPrice,
+          contactInfo: text(item.contactInfo) || prevContact
+        };
+        updated++;
+        continue;
+      }
+      const price = prevPrice || text(item.pricePerReel);
+      const contact = prevContact || text(item.contactInfo);
+      if (price !== prevPrice || contact !== prevContact) {
+        list[idx] = { ...prev, pricePerReel: price, contactInfo: contact };
+        updated++;
+      } else {
+        unchanged++;
+      }
+    }
+    return { list, added, updated, unchanged, removed: 0, total: list.length };
+  }
+
+  // ---------- Where each row came from (scraped here vs. an imported file) ------
+
+  function getProfileSource(profile) {
+    const p = profile && typeof profile === 'object' ? profile : {};
+    if (p.dataSource === 'import') {
+      const file = String(p.importedFrom || 'imported file');
+      return { key: `file:${file}`, kind: 'import', label: file };
+    }
+    return { key: 'scraped', kind: 'scraped', label: 'Scraped on Instagram' };
+  }
+
+  /** Sources present in the list (scraped first, then files, newest import first), with counts. */
+  function summarizeProfileSources(profiles) {
+    const map = new Map();
+    for (const p of Array.isArray(profiles) ? profiles : []) {
+      const src = getProfileSource(p);
+      const entry = map.get(src.key) || { ...src, count: 0, latest: 0 };
+      entry.count++;
+      entry.latest = Math.max(entry.latest, Date.parse(p.importedAt || '') || 0);
+      map.set(src.key, entry);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      (a.kind === 'scraped' ? -1 : 0) - (b.kind === 'scraped' ? -1 : 0) || b.latest - a.latest || a.label.localeCompare(b.label)
+    );
+  }
+
+  /** key: 'all' | 'scraped' | 'imported' (any file) | 'file:<name>' */
+  function filterProfilesBySource(profiles, key) {
+    const list = Array.isArray(profiles) ? profiles : [];
+    if (!key || key === 'all') return list;
+    if (key === 'imported') return list.filter((p) => getProfileSource(p).kind === 'import');
+    return list.filter((p) => getProfileSource(p).key === key);
+  }
+
+  /** The time a row was last scraped, edited or imported (ms; 0 when unknown). */
+  function getProfileTimestamp(profile) {
+    const p = profile || {};
+    return Date.parse(p.editedAt || p.scrapedAt || p.importedAt || '') || 0;
+  }
+
   return {
     EXTENSION_NAME,
     EXTENSION_OWNER,
@@ -2141,6 +3248,7 @@
     selectRecentNonPinnedPosts,
     calculateProfileMetrics,
     computeReelAverages,
+    hasHiddenLikes,
     deriveRateMetrics,
     recalculateProfileMetrics,
     assessProfileQuality,
@@ -2156,6 +3264,28 @@
     formatProfileForSheetRow,
     planGoogleSheetSync,
     generateGoogleAppsScriptCode,
-    syncProfilesToGoogleSheet
+    syncProfilesToGoogleSheet,
+    // v1.3 import
+    IMPORT_FIELDS,
+    IMPORT_FIELD_LABELS,
+    IMPORT_MAX_ROWS,
+    inflateRaw,
+    readZipArchive,
+    parseXlsxWorkbook,
+    parseCsvText,
+    detectCsvDelimiter,
+    decodeTextFileBytes,
+    normalizeImportHeader,
+    cleanImportedCell,
+    parseImportedPercent,
+    detectImportLayout,
+    buildImportedProfile,
+    importProfilesFromRows,
+    parseImportFile,
+    mergeImportedProfiles,
+    getProfileSource,
+    summarizeProfileSources,
+    filterProfilesBySource,
+    getProfileTimestamp
   };
 });

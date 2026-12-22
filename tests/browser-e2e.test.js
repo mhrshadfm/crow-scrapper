@@ -134,6 +134,14 @@ function runHeadlessChromeTest() {
         // Verify clicking the "by @mhrshadfm" owner pill in the panel header does NOT collapse the expanded panel
         // and does NOT bubble up to document-level SPA click interceptors
         const panelEl = document.getElementById('ig-scraper-panel');
+        // Scraping must NOT open the list: it stays as just the crow icon, and the result is shown
+        // in a toast next to it.
+        const stayedMinimizedAfterScrape = Boolean(panelEl && panelEl.classList.contains('ig-scraper-panel-collapsed'));
+        const toastEl = document.getElementById('crow-toast');
+        const scrapeToastText = toastEl && !toastEl.hidden ? toastEl.textContent : '';
+        const launcherBadgeAfterScrape = (document.getElementById('crow-launcher-badge') || {}).textContent || '';
+        // The user opens the list with the icon.
+        document.getElementById('crow-launcher').click();
         const ownerPillInitial = document.querySelector('#ig-scraper-panel a.ig-scraper-owner-pill');
         const wasExpandedBeforeOwnerClick = Boolean(panelEl && !panelEl.classList.contains('ig-scraper-panel-collapsed'));
         let ownerClickBubbledToDoc = false;
@@ -361,6 +369,9 @@ function runHeadlessChromeTest() {
           isNextToName,
           reanchoredNextToNewH2,
           hasBtnCrowAfterScrape,
+          stayedMinimizedAfterScrape,
+          scrapeToastText,
+          launcherBadgeAfterScrape,
           wasExpandedBeforeOwnerClick,
           remainedExpandedAfterOwnerClick,
           ownerClickBubbledToDoc,
@@ -436,7 +447,10 @@ function runHeadlessChromeTest() {
     assert.equal(result.ok, true, `Browser test failed: ${result.error}`);
     assert.equal(result.isNextToName, true, 'Scrape button must be injected right next to Verified <h2>mmd.fate</h2>');
     assert.equal(result.hasBtnCrowAfterScrape, true, 'White crow logo must remain inside #ig-scraper-profile-btn after scraping');
-    assert.equal(result.wasExpandedBeforeOwnerClick, true, 'Panel must expand after scraping');
+    assert.equal(result.stayedMinimizedAfterScrape, true, 'Scraping must not open the list by itself');
+    assert.match(result.scrapeToastText, /@mmd\.fate (scraped|may be mis-scraped)/, 'The scrape result is shown in a toast next to the icon');
+    assert.equal(result.launcherBadgeAfterScrape, '1');
+    assert.equal(result.wasExpandedBeforeOwnerClick, true, 'Clicking the crow icon opens the list');
     assert.equal(result.remainedExpandedAfterOwnerClick, true, 'Clicking by @mhrshadfm in panel header must not collapse the panel');
     assert.equal(result.ownerClickBubbledToDoc, false, 'Clicking by @mhrshadfm must stop propagation to document-level SPA listeners');
     assert.equal(result.reanchoredNextToNewH2, true, 'Scrape button must re-anchor next to new <h2> on SPA navigation');

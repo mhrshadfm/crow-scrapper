@@ -26,12 +26,16 @@ Created & Owned by **[@mhrshadfm](https://www.instagram.com/mhrshadfm/)**
 
 When you open any Instagram profile (`https://www.instagram.com/<username>/`), **Crow Scrapper** injects a **Scrape Profile** button with the white crow emblem directly next to the creator's username. With one click, it analyzes their **6 most recent non-pinned Reels** (automatically skipping pinned posts so old viral pins never skew your numbers), calculates **Engagement Rate (`ER`)**, **View Rate (`V.R.`)**, **Average Views (`AV VIEW` in `K`/`M`)**, **Average Likes**, **Average Comments**, and **Likes Per Comment**, and exports your list to **Excel (`.xlsx`)**, **CSV (`.csv`)**, or a **Shared Google Sheet** with clickable profile links and strict duplicate prevention.
 
+Since **v1.3** it also works the other way round: **import an Excel or CSV file** (an export from another computer, a teammate's list, a Google Sheet download) and see all of those profiles in the extension next to the ones you scraped.
+
 ---
 
 ## Key Features
 
+- **Import Excel / CSV (v1.3)** — Press **⤓ Import** (popup, full view or the Instagram panel) or **drop a file** on the list. Reads `.xlsx` and `.csv` (comma, semicolon or tab; UTF-8, UTF-16 or Windows-1256 for Persian Excel files). Columns are matched by name — the extension's own export, English names like `Username / Followers / Engagement rate`, or Persian ones like `آیدی / فالوور / نرخ تعامل / قیمت`; a plain list of usernames or profile links works too. A preview shows what was found before anything is saved, and you choose **Add to my list** (rows you have keep their numbers; optionally use the file's numbers) or **Replace my list**. Imported rows are tagged **⤓ imported** with the file name and date, can be filtered by file, edited, exported, synced, or **↻ re-scraped** to get fresh numbers.
+- **Full-page view (v1.3)** — The ⤢ button opens the whole list in a browser tab: big table, search, sort, filter by source, drag & drop import.
 - **In-Header 1-Click Scrape Button** — Appears right next to the username on any Instagram profile page (`https://www.instagram.com/<username>/`).
-- **Compact Top Panel (v1.2)** — The in-page list lives behind a small **crow icon at the top of the screen** (drag it anywhere — the position is remembered). Click it to open the list right under the icon; minimize (or press `Esc`) and it shrinks back to just the icon. **Resize the list window** by dragging its edge or corner grip (double-click an edge to reset); the size is remembered. Includes search, sorting and a count badge that turns orange when a row needs a check.
+- **Compact Top Panel (v1.2)** — The in-page list lives behind a small **crow icon at the top of the screen** (drag it anywhere — the position is remembered). Click it to open the list right under the icon; minimize (or press `Esc`) and it shrinks back to just the icon. The list never opens by itself (v1.3): new pages start with just the icon, and scrape results show as a small toast next to it. **Resize the list window** by dragging its edge or corner grip (double-click an edge to reset); the size is remembered. Includes search, sorting and a count badge that turns orange when a row needs a check.
 - **Fix Wrong Scrapes (v1.2)** — Every row has **✎ Edit** (correct followers, averages, or each of the 6 reels used — ER / V.R. recalculate live) and **↻ Re-scrape fresh** (reloads the profile and scrapes it again with no cached data). Rows that look mis-scraped (likes above views, views equal to comments, absurd V.R., too few reels, page-tile fallback) are marked **⚠ check**.
 - **ID / Phone Column (v1.2)** — Store each creator's contact (ID, phone or email) next to **Price/REEL**; it is exported to Excel, CSV and your Google Sheet, and phone numbers stay as text (`+98…` is never turned into a formula).
 - **6 Recent Non-Pinned Reels Only** — Automatically detects and excludes up to 3 pinned posts/Reels (via API metadata, DOM pin badges, and timestamp-inversion detection) so old pinned posts never distort current performance. Includes an optional **"Skip most recent post/reel"** toggle to exclude newly published posts that haven't matured yet.
@@ -55,7 +59,7 @@ Every scraped profile is stored and exported using the following 10-column struc
 | **3** | **`ER`** | Purple (`#D878D8`) | `0.00%` + Benchmark Badge | `((AV LIKE + AV COMMENTS) / Follower) × 100%` |
 | **4** | **`V.R.`** | Purple (`#D878D8`) | `0.00%` + Band Badge | `(AV VIEW / Follower) × 100%` |
 | **5** | **`AV VIEW`** | Orange (`#F4B084`) | Written `K` / `M` | Average Reel views across 6 recent non-pinned Reels (e.g., `1.5M`, `120K`) |
-| **6** | **`AV LIKE`** | Orange (`#F4B084`) | `#,##0` | Average likes across 6 recent non-pinned Reels |
+| **6** | **`AV LIKE`** | Orange (`#F4B084`) | `#,##0` | Average likes across 6 recent non-pinned Reels (Reels with a hidden like count are left out) |
 | **7** | **`AV COMMENTS`** | Orange (`#F4B084`) | `#,##0` | Average comments across 6 recent non-pinned Reels |
 | **8** | **`LIKES PER COMMENT`** | Orange (`#F4B084`) | `0.0` | `AV LIKE / AV COMMENTS` rounded to 1 decimal place |
 | **9** | **`Price/REEL`** | Orange (`#F4B084`) | Editable / Empty (`""`) | Kept empty by default for your pricing notes |
@@ -78,6 +82,8 @@ Every scraped profile is stored and exported using the following 10-column struc
 
 ### 2. Engagement Rate (`E.R.`) Benchmarks by Follower Tier
 > **Formula:** `E.R. = (Average Likes + Average Comments of Last 6 Non-Pinned Reels) ÷ Total Followers`
+>
+> **Hidden likes (v1.3.1):** when a creator hides the like count of a Reel, its likes are unknown, not 0. That Reel is left out of the like average (its views and comments still count) and the row shows **⚠ check** with how many Reels were affected. If every Reel hides its likes, E.R. can only count comments. You can type the real number in **✎ Edit**.
 
 | Follower Tier | Target E.R. Benchmark |
 | :--- | :--- |
@@ -92,7 +98,7 @@ Every scraped profile is stored and exported using the following 10-column struc
 ## Installation
 
 1. **Download the Release ZIP or Clone this Repository:**
-   - **Option A (Easiest):** Download **`Crow-Scrapper-v1.2.0.zip`** from the [Releases](https://github.com/mhrshadfm/crow-scrapper/releases) section and extract the folder.
+   - **Option A (Easiest):** Download **`Crow-Scrapper-v1.3.1.zip`** from the [Releases](https://github.com/mhrshadfm/crow-scrapper/releases) section and extract the folder.
    - **Option B (Git Clone):**
      ```bash
      git clone https://github.com/mhrshadfm/crow-scrapper.git
@@ -104,6 +110,30 @@ Every scraped profile is stored and exported using the following 10-column struc
 3. Turn on **Developer mode** using the toggle in the top-right corner.
 4. Click **Load unpacked** in the top-left corner and select the `crow-scrapper` folder (the folder containing `manifest.json`).
 5. Open any profile on [Instagram](https://www.instagram.com/) and click the **`Scrape Profile`** button next to their username!
+
+---
+
+## Importing Excel / CSV files (v1.3)
+
+1. Open the **full view** (⤢ in the toolbar popup) or the crow panel on Instagram and press **⤓ Import** — or drop the file straight on the list. (The toolbar popup sends you to the full view first: on several systems a file chooser closes the popup.)
+2. Pick one or more `.xlsx` / `.csv` files. The **preview** lists, per file, how many profiles were found, which columns were recognized and which rows were skipped and why (empty or invalid username, a "Total" row…).
+3. Choose:
+   - **Add to my list** — new usernames are added; usernames you already have keep their scraped numbers, and only an empty `Price/REEL` or `ID/Phone` is filled from the file. Tick **Use the file's numbers…** to overwrite those rows with the file's figures instead (your typed Price/ID is kept when the file has none).
+   - **Replace my list** — the list becomes the file.
+4. Press **Import**. Use the **source filter** (next to Sort) to show only scraped rows, only one file, or everything. While a filter is on, **Excel / CSV / Sync / Clear shown** act on the rows shown.
+
+What is read:
+
+| Column | Accepted header names (examples) | Notes |
+|---|---|---|
+| USERNAME | `USERNAME`, `Username`, `Instagram`, `Handle`, `Profile link`, `ID`, `آیدی`, `پیج` | `@name`, `name` or `https://instagram.com/name/` — required |
+| Follower | `Follower`, `Followers`, `فالوور` | `12,345`, `12.3K`, `1.2M`, `۱۲٫۳ هزار` |
+| ER / V.R. | `ER`, `Engagement rate`, `نرخ تعامل` / `V.R.`, `View rate` | `5.2%`, `5,2 %` or an Excel percent cell; computed from the counts when missing |
+| AV VIEW / AV LIKE / AV COMMENTS | `AV VIEW`, `Views`, `Avg likes`, `کامنت` … | counts like Follower |
+| LIKES PER COMMENT | `LIKES PER COMMENT`, `LPC` | computed when missing |
+| Price/REEL / ID/Phone | `Price`, `قیمت` / `Phone`, `Contact`, `شماره تماس` | kept as text |
+
+Old `.xls` (Excel 97-2003) and password-protected workbooks can't be read — open them in Excel and **Save As → Excel Workbook (.xlsx)** or **CSV UTF-8**.
 
 ---
 
@@ -126,6 +156,8 @@ Every scraped profile is stored and exported using the following 10-column struc
 
 > **Updating to v1.2.0?** Copy the script and redeploy once more so the sheet gets the new **ID/Phone** column (J).
 
+> **Updating from v1.2.0 or older?** Copy the script and redeploy once more: the new script stores a Price/REEL that starts with `=`, `+`, `-` or `@` as text, so a value such as `=IMPORTDATA(…)` (typed, or coming from an imported file) can never run as a formula in your sheet. (The Sheets-API mode is protected without redeploying.)
+
 > **Smart Deduplication:** Whenever you sync or re-scrape a profile that already exists in your Google Sheet, Crow Scrapper updates that creator's row in place and preserves any `Price/REEL` (Column I) and `ID/Phone` (Column J) value you already entered.
 
 ---
@@ -146,13 +178,14 @@ Every scraped profile is stored and exported using the following 10-column struc
 │   ├── icon48.png           # Extension management icon (48x48)
 │   └── icon128.png          # Chrome Web Store / High-DPI icon (128x128)
 ├── src/
-│   ├── core.js              # Metrics engine, K/M parser, OpenXML .xlsx generator, Google Sheets sync planner
+│   ├── core.js              # Metrics engine, K/M parser, .xlsx writer & reader (ZIP/DEFLATE), CSV parser, import merge, Google Sheets sync planner
 │   ├── content.js           # Instagram profile button, Reels scraper, & top launcher + in-page list panel
 │   ├── content.css          # Styles for the in-header button, launcher icon & panel
 │   ├── editor.js            # Shared "Edit profile" dialog (panel + popup): fix numbers, per-reel edits
-│   ├── editor.css           # Styles for the edit dialog & shared metric badges
-│   ├── popup.html           # Extension toolbar popup UI
-│   ├── popup.js             # Popup controller, exports, & Google Sheet settings
+│   ├── editor.css           # Styles for the edit & import dialogs and shared metric badges
+│   ├── importer.js          # Import dialog (panel + popup/full view): pick/drop files, preview, add or replace
+│   ├── popup.html           # Extension toolbar popup UI (also the full-page view: popup.html?view=full)
+│   ├── popup.js             # Popup / full-view controller, import, exports, & Google Sheet settings
 │   ├── popup.css            # Styles for the extension popup
 │   └── background.js        # Manifest V3 service worker (badge counter & Google Sheet sync relay)
 ├── tests/
@@ -162,7 +195,11 @@ Every scraped profile is stored and exported using the following 10-column struc
 │   ├── panel-ui-e2e.test.js # Headless Chrome test for the top panel, ID/Phone & edit dialog
 │   ├── tile-reading-e2e.test.js # Headless Chrome test for reading reel tiles when the API is unavailable
 │   ├── v1.1-regressions.test.js
-│   └── v1.2-features.test.js
+│   ├── v1.2-features.test.js
+│   ├── v1.3-import.test.js  # Excel/CSV reader, column matching, merge modes, sheet formula guard
+│   ├── import-ui-e2e.test.js # Headless Chrome test for the import dialog (full view + panel)
+│   ├── v1.3.1-hidden-likes.test.js # Hidden like counts: detection, averages, warnings, edits
+│   └── hidden-likes-e2e.test.js # Headless Chrome test for hidden likes (tiles, API scrape, edit dialog)
 ├── manifest.json            # Chrome Extension Manifest V3 configuration
 ├── LICENSE                  # MIT License
 └── README.md                # Documentation
@@ -180,6 +217,10 @@ node tests/v1.1-regressions.test.js
 node tests/v1.2-features.test.js
 node tests/panel-ui-e2e.test.js
 node tests/tile-reading-e2e.test.js
+node tests/v1.3-import.test.js
+node tests/import-ui-e2e.test.js
+node tests/v1.3.1-hidden-likes.test.js
+node tests/hidden-likes-e2e.test.js
 ```
 
 ---

@@ -63,6 +63,8 @@ function run() {
   <script>
     localStorage.clear();
     localStorage.setItem('ig_scraped_profiles', ${JSON.stringify(seed)});
+    // An older version remembered "open": the list must still start as just the icon.
+    localStorage.setItem('crow_panel_prefs', JSON.stringify({ expanded: true }));
     window.confirm = () => true;
   </script>
 </head>
@@ -71,6 +73,7 @@ function run() {
   <main><article><div><a href="/mmd.fate/reel/AAAAA1/">.</a></div></article></main>
   <script src="file:///${src('core.js')}"></script>
   <script src="file:///${src('editor.js')}"></script>
+  <script src="file:///${src('importer.js')}"></script>
   <script src="file:///${src('content.js')}"></script>
   <script>
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -257,7 +260,7 @@ function run() {
     );
     assert.equal(result.ok, true, `Panel test failed: ${result.error}`);
     assert.equal(result.hasLauncher, true);
-    assert.equal(result.startsCollapsed, true, 'Panel must start minimized as just the icon');
+    assert.equal(result.startsCollapsed, true, 'Panel must start minimized as just the icon, even if an old version saved it open');
     assert.equal(result.launcherAtTop, true, 'Launcher icon must sit at the top of the screen');
     assert.equal(result.launcherSmall, true, 'Minimized state must be a small icon, not a bar');
     assert.equal(result.launcherBadge, '3');
@@ -312,7 +315,7 @@ function run() {
     assert.equal(result.editedBadge, true);
     assert.equal(result.warnRowsAfterEdit, 0);
     assert.equal(result.collapsedAfterMinimize, true);
-    assert.equal(result.prefsExpanded, false, 'Minimized state must be remembered');
+    assert.equal(result.prefsExpanded, undefined, 'Open / minimized is no longer saved (a new page always starts minimized)');
     assert.equal(result.collapsedAfterEscape, true, 'Esc must minimize the panel');
     assert.equal(result.pendingCleared, true);
     console.log('   [OK] Panel UI test passed (top icon, resizable window, minimize, 11 columns + ID/Phone, search, edit dialog, Esc).');

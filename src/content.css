@@ -1091,3 +1091,82 @@
     display: none;
   }
 }
+
+/* ---------- v1.3: import from Excel / CSV, source filter, long lists ---------- */
+
+.crow-btn-import {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #a7f3d0;
+}
+
+.crow-btn-import:hover {
+  background: rgba(16, 185, 129, 0.2);
+}
+
+.crow-flag.crow-flag-imported {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  cursor: help;
+}
+
+#crow-source {
+  height: 32px;
+  max-width: 220px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--crow-border-strong);
+  background: #171a26;
+  color: var(--crow-text);
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+  cursor: pointer;
+}
+
+#crow-source:focus {
+  border-color: rgba(139, 92, 246, 0.7);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.18);
+}
+
+.crow-select-wrap[hidden] {
+  display: none !important;
+}
+
+.crow-show-more-cell {
+  padding: 10px !important;
+  text-align: center !important;
+}
+
+.crow-show-more {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--crow-border-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: #c4b5fd;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.crow-show-more:hover {
+  background: rgba(139, 92, 246, 0.14);
+}
+
+/* ---------- v1.3: the list no longer opens by itself — scrape results show as a toast ---------- */
+
+.crow-toast-warn {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+}
+
+@keyframes crow-badge-bump {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.45); box-shadow: 0 0 0 4px rgba(139, 92, 246, 0.45); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(139, 92, 246, 0); }
+}
+
+.crow-launcher-badge-bump {
+  animation: crow-badge-bump 0.9s ease-out 1;
+}

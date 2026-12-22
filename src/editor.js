@@ -197,6 +197,11 @@
         };
         const views = mk('views');
         const likes = mk('likes');
+        if (Core.hasHiddenLikes(reel)) {
+          likes.value = '';
+          likes.placeholder = 'hidden';
+          likes.title = 'The creator hid the likes of this reel, so it is left out of AV LIKE. Type a number to count it.';
+        }
         const comments = mk('comments');
         const tdUse = el(doc, 'td');
         const use = el(doc, 'input', 'crow-ed-check');
@@ -275,6 +280,7 @@
           ...r,
           views: Core.parseCount(ri.views.value),
           likes: Core.parseCount(ri.likes.value),
+          likesHidden: Boolean(r.likesHidden) && ri.likes.value.trim() === '',
           comments: Core.parseCount(ri.comments.value),
           excluded: !ri.use.checked
         };

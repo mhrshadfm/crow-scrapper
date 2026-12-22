@@ -1,8 +1,12 @@
 /**
  * Popup controller for Crow Scrapper (by @mhrshadfm) Extension.
- * Manages the 9-column profile table (USERNAME, Follower, ER + benchmark, V.R. + band,
- * AV VIEW, AV LIKE, AV COMMENTS, LIKES PER COMMENT, Price/REEL), Excel/CSV export,
- * Skip-Most-Recent option, and Shared Google Sheet sync with strict deduplication.
+ * Manages the 10-column profile table (USERNAME, Follower, ER + benchmark, V.R. + band,
+ * AV VIEW, AV LIKE, AV COMMENTS, LIKES PER COMMENT, Price/REEL, ID/Phone), Excel/CSV export,
+ * Excel/CSV import (v1.3), Skip-Most-Recent option, and Shared Google Sheet sync with strict
+ * deduplication.
+ *
+ * The same page also runs as a full browser tab ("full view": popup.html?view=full) with a
+ * bigger table and drag & drop import.
  */
 (function () {
   'use strict';
@@ -22,6 +26,10 @@
   const tbodyEl = document.getElementById('results-tbody');
   const statusBanner = document.getElementById('status-banner');
 
+  const importFileBtn = document.getElementById('import-file-btn');
+  const openFullViewBtn = document.getElementById('open-full-view-btn');
+  const sourceFilterSel = document.getElementById('source-filter');
+  const sortSel = document.getElementById('popup-sort');
   const sheetSyncSection = document.getElementById('sheet-sync-section');
   const sheetUrlInput = document.getElementById('sheet-url-input');
   const sheetWebAppInput = document.getElementById('sheet-webapp-input');
@@ -31,6 +39,27 @@
   const saveSheetConfigBtn = document.getElementById('save-sheet-config-btn');
   let suppressNextStorageRender = false;
 
+  const pageParams = new URLSearchParams(window.location.search || '');
+  const isFullView = pageParams.get('view') === 'full';
+  if (isFullView) {
+    document.body.classList.add('view-full');
+    document.title = 'Crow Scrapper — all profiles';
+  }
+
+  // Every read-modify-write of the stored list runs one after another, so two quick edits
+  // (a price and a phone, a delete during an import…) can't overwrite each other.
+  let storageQueue = Promise.resolve();
+  function withStorageLock(task) {
+    const run = storageQueue.then(task, task);
+    storageQueue = run.catch(() => {});
+    return run;
+  }
+
+  function storageError(fallback) {
+    const err = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError;
+    return err ? new Error(err.message || fallback) : null;
+  }
+
   function showStatus(message, type = 'info') {
     if (!statusBanner) return;
     statusBanner.textContent = message;
@@ -38,9 +67,16 @@
   }
 
   function getStoredProfiles() {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
         chrome.storage.local.get([STORAGE_KEY], (res) => {
+          // A failed read must not look like an empty list: the caller would then save over
+          // every stored profile.
+          const err = storageError('Could not read the saved profiles.');
+          if (err) {
+            reject(err);
+            return;
+          }
           const list = Array.isArray(res && res[STORAGE_KEY]) ? res[STORAGE_KEY] : [];
           resolve(Core.deduplicateProfiles(list));
         });
@@ -57,15 +93,20 @@
   }
 
   function saveStoredProfiles(profiles) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const list = Core.deduplicateProfiles(Array.isArray(profiles) ? profiles : []);
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-        chrome.storage.local.set({ [STORAGE_KEY]: list }, () => resolve(list));
+        chrome.storage.local.set({ [STORAGE_KEY]: list }, () => {
+          const err = storageError('Could not save the profiles.');
+          if (err) reject(err);
+          else resolve(list);
+        });
       } else {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-        } catch (_err) {
-          // ignore
+        } catch (err) {
+          reject(err);
+          return;
         }
         resolve(list);
       }
@@ -177,7 +218,7 @@
 
   async function executeGoogleSheetSync() {
     const config = await saveGoogleSheetConfig(readSheetFormInputs());
-    const profiles = await getStoredProfiles();
+    const profiles = rowsForActions(await getStoredProfiles());
 
     if (profiles.length === 0) {
       showStatus('Add at least one scraped profile before syncing to Google Sheets.', 'error');
@@ -191,7 +232,7 @@
     }
 
     if (syncSheetBtn) syncSheetBtn.disabled = true;
-    showStatus(`Syncing ${profiles.length} deduplicated profile(s) to Google Sheet...`, 'info');
+    showStatus(`Syncing ${profiles.length} deduplicated profile(s)${describeFilter()} to Google Sheet...`, 'info');
 
     const finishSync = (result) => {
       if (syncSheetBtn) syncSheetBtn.disabled = false;
@@ -250,6 +291,10 @@
   let lastRenderedProfiles = [];
   let deferredProfiles = null;
   let searchQuery = '';
+  let sourceFilter = 'all';
+  let sortKey = 'list';
+  const RENDER_STEP = isFullView ? 500 : 150;
+  let renderLimit = RENDER_STEP;
 
   function avatarStyleFor(username) {
     let hash = 0;
@@ -276,6 +321,88 @@
     return '';
   }
 
+  function formatDate(iso) {
+    const t = Date.parse(iso || '');
+    if (!Number.isFinite(t)) return '';
+    try {
+      return new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    } catch (_err) {
+      return new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+    }
+  }
+
+  function sortProfiles(list, key) {
+    if (!key || key === 'list') return list;
+    const arr = list.slice();
+    const ts = (p) => Core.getProfileTimestamp(p);
+    switch (key) {
+      case 'followers':
+        return arr.sort((a, b) => (Number(b.followers) || 0) - (Number(a.followers) || 0));
+      case 'er':
+        return arr.sort((a, b) => (Number(b.er) || 0) - (Number(a.er) || 0));
+      case 'vr':
+        return arr.sort((a, b) => (Number(b.vr) || 0) - (Number(a.vr) || 0));
+      case 'name':
+        return arr.sort((a, b) => String(a.username).localeCompare(String(b.username)));
+      case 'check':
+        return arr.sort((a, b) => {
+          const qa = qualityOf(a).level === 'warn' ? 0 : 1;
+          const qb = qualityOf(b).level === 'warn' ? 0 : 1;
+          return qa - qb || ts(b) - ts(a);
+        });
+      case 'recent':
+      default:
+        return arr.sort((a, b) => ts(b) - ts(a));
+    }
+  }
+
+  let sourceOptionsSignature = '';
+  /** Fills the "show" filter with the sources in the list; hidden until a file was imported. */
+  function updateSourceFilter(list) {
+    if (!sourceFilterSel) return;
+    const sources = Core.summarizeProfileSources(list);
+    const files = sources.filter((s) => s.kind === 'import');
+    if (files.length === 0) {
+      sourceFilterSel.classList.add('hidden');
+      sourceFilter = 'all';
+      sourceOptionsSignature = '';
+      sourceFilterSel.textContent = '';
+      return;
+    }
+    const scraped = sources.find((s) => s.kind === 'scraped');
+    const importedCount = files.reduce((n, s) => n + s.count, 0);
+    const options = [['all', `All profiles (${list.length})`]];
+    options.push(['scraped', `Scraped here (${scraped ? scraped.count : 0})`]);
+    if (files.length > 1) options.push(['imported', `All imported (${importedCount})`]);
+    files.forEach((f) => options.push([f.key, `⤓ ${f.label} (${f.count})`]));
+    if (!options.some(([key]) => key === sourceFilter)) sourceFilter = 'all';
+    const signature = JSON.stringify(options);
+    if (signature !== sourceOptionsSignature) {
+      sourceOptionsSignature = signature;
+      sourceFilterSel.textContent = '';
+      options.forEach(([value, label]) => {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = label;
+        sourceFilterSel.appendChild(opt);
+      });
+    }
+    sourceFilterSel.value = sourceFilter;
+    sourceFilterSel.classList.remove('hidden');
+  }
+
+  /** The rows the Excel / CSV / Sync / Clear buttons act on: the whole list, or the chosen source. */
+  function rowsForActions(list) {
+    return Core.filterProfilesBySource(list, sourceFilter);
+  }
+
+  function describeFilter() {
+    if (sourceFilter === 'all') return '';
+    if (sourceFilter === 'scraped') return ' (scraped here only)';
+    if (sourceFilter === 'imported') return ' (imported rows only)';
+    return ` (from ${sourceFilter.replace(/^file:/, '')} only)`;
+  }
+
   function qualityOf(item) {
     try {
       return Core.assessProfileQuality(item);
@@ -289,7 +416,11 @@
     return Boolean(active && active.tagName === 'INPUT' && active.closest && active.closest('#results-tbody'));
   }
 
-  async function updateProfileField(username, field, value) {
+  function updateProfileField(username, field, value) {
+    return withStorageLock(() => updateProfileFieldNow(username, field, value));
+  }
+
+  async function updateProfileFieldNow(username, field, value) {
     const current = await getStoredProfiles();
     const key = Core.normalizeUsernameKey(username);
     const idx = current.findIndex((p) => Core.normalizeUsernameKey(p.username) === key);
@@ -307,7 +438,11 @@
     return current;
   }
 
-  async function replaceProfileRecord(record) {
+  function replaceProfileRecord(record) {
+    return withStorageLock(() => replaceProfileRecordNow(record));
+  }
+
+  async function replaceProfileRecordNow(record) {
     const current = await getStoredProfiles();
     const key = Core.normalizeUsernameKey(record.username);
     let found = false;
@@ -322,13 +457,15 @@
     return saveStoredProfiles(next);
   }
 
-  async function removeProfile(username) {
-    const current = await getStoredProfiles();
-    const key = Core.normalizeUsernameKey(username);
-    const filtered = current.filter((p) => Core.normalizeUsernameKey(p.username) !== key);
-    await saveStoredProfiles(filtered);
-    renderTable(filtered);
-    return filtered;
+  function removeProfile(username) {
+    return withStorageLock(async () => {
+      const current = await getStoredProfiles();
+      const key = Core.normalizeUsernameKey(username);
+      const filtered = current.filter((p) => Core.normalizeUsernameKey(p.username) !== key);
+      const saved = await saveStoredProfiles(filtered);
+      renderTable(saved);
+      return saved;
+    });
   }
 
   /**
@@ -386,7 +523,7 @@
           await removeProfile(p.username);
         }
       });
-    });
+    }).catch((err) => showStatus((err && err.message) || String(err), 'error'));
   }
 
   function bindSavingInput(input, username, field) {
@@ -468,11 +605,19 @@
       warnEl.classList.toggle('hidden', warnCount === 0);
     }
 
-    const hasItems = list.length > 0;
+    updateSourceFilter(list);
+    const scoped = rowsForActions(list);
+    const hasItems = scoped.length > 0;
     if (syncSheetBtn) syncSheetBtn.disabled = !hasItems;
     if (exportXlsxBtn) exportXlsxBtn.disabled = !hasItems;
     if (exportCsvBtn) exportCsvBtn.disabled = !hasItems;
-    if (clearListBtn) clearListBtn.disabled = !hasItems;
+    if (clearListBtn) {
+      clearListBtn.disabled = !hasItems;
+      clearListBtn.textContent = sourceFilter === 'all' ? 'Clear' : 'Clear shown';
+      clearListBtn.title = sourceFilter === 'all'
+        ? 'Clear all scraped profiles'
+        : `Remove the ${scoped.length} profile(s) shown by the filter`;
+    }
 
     if (!tbodyEl) return;
     tbodyEl.innerHTML = '';
@@ -482,32 +627,37 @@
       const td = document.createElement('td');
       td.colSpan = 11;
       td.className = 'empty-state';
-      td.textContent = 'No profiles yet. Open an Instagram profile and press "Scrape Profile" next to the username.';
+      td.textContent = list.length > 0
+        ? 'No profile from this source.'
+        : 'No profiles yet. Open an Instagram profile and press "Scrape Profile" next to the username, or ⤓ Import an Excel / CSV file.';
       tr.appendChild(td);
       tbodyEl.appendChild(tr);
       return;
     }
 
     const q = searchQuery.trim().toLowerCase().replace(/^@/, '');
-    const visible = q
-      ? list.filter((p) =>
+    const visible = sortProfiles(q
+      ? scoped.filter((p) =>
           String(p.username || '').toLowerCase().includes(q) ||
           String(p.contactInfo || '').toLowerCase().includes(q) ||
           String(p.pricePerReel || '').toLowerCase().includes(q))
-      : list;
+      : scoped, sortKey);
 
     if (visible.length === 0) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.colSpan = 11;
       td.className = 'empty-state';
-      td.textContent = `No profile matches "${searchQuery}".`;
+      td.textContent = q ? `No profile matches "${searchQuery}".` : 'No profile from this source.';
       tr.appendChild(td);
       tbodyEl.appendChild(tr);
       return;
     }
 
-    visible.forEach((item) => {
+    // Big imported lists: draw the first rows only (fast popup), the rest on demand.
+    const shown = visible.slice(0, renderLimit);
+    const fragment = document.createDocumentFragment();
+    shown.forEach((item) => {
       const tr = document.createElement('tr');
       const username = String(item.username || '');
       const profileUrl = item.profileUrl || `https://www.instagram.com/${encodeURIComponent(username)}/`;
@@ -538,11 +688,19 @@
       if (Number(item.postsAnalyzed) > 0) parts.push(`${item.postsAnalyzed} reel${Number(item.postsAnalyzed) === 1 ? '' : 's'}`);
       const src = sourceLabel(item.dataSource);
       if (src) parts.push(src);
-      const ago = timeAgo(item.editedAt || item.scrapedAt);
+      const ago = timeAgo(item.editedAt || item.scrapedAt || item.importedAt);
       if (ago) parts.push(ago);
       const metaText = document.createElement('span');
       metaText.textContent = parts.join(' · ');
       meta.appendChild(metaText);
+      if (item.dataSource === 'import') {
+        const imp = document.createElement('span');
+        imp.className = 'flag flag-imported';
+        imp.textContent = '⤓ imported';
+        const when = formatDate(item.importedAt);
+        imp.title = `Imported from ${item.importedFrom || 'a file'}${when ? ` on ${when}` : ''}.\nPress ↻ to scrape it fresh on Instagram.`;
+        meta.appendChild(imp);
+      }
       if (item.manuallyEdited) {
         const edited = document.createElement('span');
         edited.className = 'flag flag-edited';
@@ -640,8 +798,25 @@
       tdAction.appendChild(actions);
 
       tr.append(tdUser, tdFollowers, tdEr, tdVr, tdViews, tdLikes, tdComments, tdLpc, tdPrice, tdContact, tdAction);
-      tbodyEl.appendChild(tr);
+      fragment.appendChild(tr);
     });
+
+    if (visible.length > shown.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 11;
+      td.className = 'show-more-cell';
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'show-more-btn';
+      more.setAttribute('data-action', 'show-more');
+      const rest = visible.length - shown.length;
+      more.textContent = `Show ${Math.min(RENDER_STEP, rest).toLocaleString('en-US')} more (${rest.toLocaleString('en-US')} not shown)`;
+      td.appendChild(more);
+      tr.appendChild(td);
+      fragment.appendChild(tr);
+    }
+    tbodyEl.appendChild(fragment);
   }
 
   if (tbodyEl) {
@@ -650,6 +825,11 @@
       if (!target) return;
       const username = target.getAttribute('data-username') || '';
       const action = target.getAttribute('data-action');
+      if (action === 'show-more') {
+        renderLimit += RENDER_STEP;
+        renderTable(lastRenderedProfiles);
+        return;
+      }
       if (action === 'edit') {
         openEditor(username);
       } else if (action === 'rescrape') {
@@ -673,6 +853,23 @@
   if (searchInput) {
     searchInput.addEventListener('input', () => {
       searchQuery = searchInput.value;
+      renderLimit = RENDER_STEP;
+      renderTable(lastRenderedProfiles);
+    });
+  }
+
+  if (sourceFilterSel) {
+    sourceFilterSel.addEventListener('change', () => {
+      sourceFilter = sourceFilterSel.value || 'all';
+      renderLimit = RENDER_STEP;
+      renderTable(lastRenderedProfiles);
+    });
+  }
+
+  if (sortSel) {
+    sortSel.addEventListener('change', () => {
+      sortKey = sortSel.value || 'list';
+      renderLimit = RENDER_STEP;
       renderTable(lastRenderedProfiles);
     });
   }
@@ -745,7 +942,7 @@
 
   if (exportXlsxBtn) {
     exportXlsxBtn.addEventListener('click', async () => {
-      const list = await getStoredProfiles();
+      const list = rowsForActions(await getStoredProfiles());
       if (list.length === 0) {
         showStatus('Add at least one profile before exporting.', 'error');
         return;
@@ -756,13 +953,13 @@
       });
       const dateStr = new Date().toISOString().slice(0, 10);
       triggerDownload(blob, `instagram_profiles_${dateStr}.xlsx`);
-      showStatus(`Exported ${list.length} profile(s) to Excel (.xlsx) with 9 columns & clickable usernames!`, 'success');
+      showStatus(`Exported ${list.length} profile(s)${describeFilter()} to Excel (.xlsx) with 10 columns & clickable usernames!`, 'success');
     });
   }
 
   if (exportCsvBtn) {
     exportCsvBtn.addEventListener('click', async () => {
-      const list = await getStoredProfiles();
+      const list = rowsForActions(await getStoredProfiles());
       if (list.length === 0) {
         showStatus('Add at least one profile before exporting.', 'error');
         return;
@@ -771,19 +968,33 @@
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const dateStr = new Date().toISOString().slice(0, 10);
       triggerDownload(blob, `instagram_profiles_${dateStr}.csv`);
-      showStatus(`Exported ${list.length} profile(s) to CSV (.csv)!`, 'success');
+      showStatus(`Exported ${list.length} profile(s)${describeFilter()} to CSV (.csv)!`, 'success');
     });
   }
 
   if (clearListBtn) {
     clearListBtn.addEventListener('click', async () => {
-      const current = await getStoredProfiles();
-      if (current.length > 0 && !window.confirm(`Remove all ${current.length} scraped profile(s)? This cannot be undone.`)) {
-        return;
+      try {
+        const current = await getStoredProfiles();
+        const doomed = rowsForActions(current);
+        const partial = sourceFilter !== 'all';
+        const question = partial
+          ? `Remove the ${doomed.length} profile(s)${describeFilter()}? The other ${current.length - doomed.length} stay. This cannot be undone.`
+          : `Remove all ${current.length} scraped profile(s)? This cannot be undone.`;
+        if (doomed.length > 0 && !window.confirm(question)) {
+          return;
+        }
+        const saved = await withStorageLock(async () => {
+          const latest = await getStoredProfiles();
+          if (!partial) return saveStoredProfiles([]);
+          const drop = new Set(rowsForActions(latest).map((p) => Core.normalizeUsernameKey(p.username)));
+          return saveStoredProfiles(latest.filter((p) => !drop.has(Core.normalizeUsernameKey(p.username))));
+        });
+        renderTable(saved);
+        showStatus(partial ? `Removed ${doomed.length} profile(s).` : 'Cleared all scraped profiles.', 'info');
+      } catch (err) {
+        showStatus((err && err.message) || String(err), 'error');
       }
-      await saveStoredProfiles([]);
-      renderTable([]);
-      showStatus('Cleared all scraped profiles.', 'info');
     });
   }
 
@@ -850,7 +1061,7 @@
                   { target: { tabId: activeTab.id }, files: ['src/content.css', 'src/editor.css'] },
                   () => {
                     chrome.scripting.executeScript(
-                      { target: { tabId: activeTab.id }, files: ['src/core.js', 'src/editor.js', 'src/content.js'] },
+                      { target: { tabId: activeTab.id }, files: ['src/core.js', 'src/editor.js', 'src/importer.js', 'src/content.js'] },
                       () => {
                         if (chrome.runtime.lastError) {
                           scrapeActiveBtn.disabled = false;
@@ -907,6 +1118,107 @@
     }
   }
 
+  // ---------- Import (Excel / CSV) ----------
+
+  function importSummary(plan, choice, fileNames) {
+    const from = fileNames.length === 1 ? fileNames[0] : `${fileNames.length} files`;
+    if (choice.mode === 'replace') return `Replaced the list with ${plan.total} profile(s) from ${from}.`;
+    const bits = [`${plan.added} new`];
+    if (plan.updated) bits.push(`${plan.updated} updated`);
+    if (plan.unchanged) bits.push(`${plan.unchanged} already in the list`);
+    return `Imported from ${from}: ${bits.join(' · ')}. The list now has ${plan.total} profile(s).`;
+  }
+
+  async function runImport(files) {
+    const Importer = window.CrowImporter;
+    if (!Importer) {
+      showStatus('The importer failed to load.', 'error');
+      return;
+    }
+    const list = Array.from(files || []);
+    if (list.length === 0) return;
+    const fileNames = list.map((f) => f.name);
+    try {
+      await Importer.importFiles({
+        doc: document,
+        Core,
+        files: list,
+        getExisting: getStoredProfiles,
+        onPickOther: () => startImportPicker(),
+        onBusy: (busy) => {
+          if (importFileBtn) importFileBtn.disabled = busy;
+          if (busy) showStatus(`Reading ${fileNames.length === 1 ? fileNames[0] : `${fileNames.length} files`}…`, 'info');
+          else if (statusBanner) statusBanner.className = 'status-banner hidden';
+        },
+        save: (choice) => withStorageLock(async () => {
+          const current = await getStoredProfiles();
+          const plan = Core.mergeImportedProfiles(current, choice.profiles, { mode: choice.mode, overwrite: choice.overwrite });
+          const saved = await saveStoredProfiles(plan.list);
+          renderLimit = RENDER_STEP;
+          renderTable(saved);
+          showStatus(importSummary(plan, choice, fileNames), 'success');
+          return plan;
+        })
+      });
+    } catch (err) {
+      showStatus((err && err.message) || String(err), 'error');
+    }
+  }
+
+  function startImportPicker() {
+    if (!window.CrowImporter) {
+      showStatus('The importer failed to load.', 'error');
+      return;
+    }
+    window.CrowImporter.pickFiles(document).then(runImport);
+  }
+
+  function openFullView(extraQuery) {
+    const url = `popup.html?view=full${extraQuery || ''}`;
+    if (typeof chrome !== 'undefined' && chrome.tabs && chrome.runtime && chrome.runtime.getURL) {
+      chrome.tabs.create({ url: chrome.runtime.getURL(`src/${url}`), active: true }, () => {
+        window.close();
+      });
+    } else {
+      window.open(url, '_blank');
+    }
+  }
+
+  if (importFileBtn) {
+    importFileBtn.addEventListener('click', () => {
+      // A file chooser opened from the toolbar popup closes the popup on several systems
+      // (the chosen file is then lost), so the popup hands importing to the full-page view.
+      if (isFullView || typeof chrome === 'undefined' || !chrome.tabs) {
+        startImportPicker();
+      } else {
+        openFullView('&import=1');
+      }
+    });
+  }
+
+  if (openFullViewBtn) {
+    openFullViewBtn.addEventListener('click', () => openFullView(''));
+  }
+
+  if (window.CrowImporter) {
+    const container = document.querySelector('.popup-container') || document.body;
+    window.CrowImporter.attachDropZone(container, runImport);
+    // A file dropped next to the drop zone must not replace this page with the file.
+    ['dragover', 'drop'].forEach((type) => {
+      window.addEventListener(type, (e) => {
+        if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+      });
+    });
+  }
+
+  if (isFullView && pageParams.get('import') === '1') {
+    showStatus('Press ⤓ Import to choose an Excel (.xlsx) or CSV file — or drop the file anywhere on this page.', 'info');
+    if (importFileBtn) {
+      importFileBtn.classList.add('btn-pulse');
+      setTimeout(() => importFileBtn.classList.remove('btn-pulse'), 6000);
+    }
+  }
+
   // Initialize UI state from storage
   Promise.all([getStoredProfiles(), getScraperSettings(), getGoogleSheetConfig()]).then(
     ([profiles, settings, sheetCfg]) => {
@@ -919,5 +1231,7 @@
       if (sheetTokenInput) sheetTokenInput.value = sheetCfg.accessToken || '';
       if (sheetAutoSyncCheckbox) sheetAutoSyncCheckbox.checked = Boolean(sheetCfg.autoSync);
     }
-  );
+  ).catch((err) => {
+    showStatus(`Could not load the saved profiles: ${(err && err.message) || err}`, 'error');
+  });
 })();
