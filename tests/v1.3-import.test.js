@@ -221,6 +221,20 @@ wb.save(sys.argv[1])
   assert.equal(res.profiles[1].er, 0.05);
 });
 
+test('number cells with three decimals (an =AVERAGE result) are not read as thousands', () => {
+  // Swap two written numbers for the forms Excel and other tools store (same length: the ZIP stays valid).
+  const own = Core.generateXlsxBytes([{ username: 'page.avg', followers: 10000, avgLikes: 123456, avgComments: 654321 }]);
+  const xml = Buffer.from(own).toString('latin1').replace('<v>123456</v>', '<v>1.2E+3</v>').replace('<v>654321</v>', '<v>12.125</v>');
+  const res = Core.parseImportFile(new Uint8Array(Buffer.from(xml, 'latin1')), 'avg.xlsx');
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.profiles[0].avgLikes, 1200, '1.2E+3 was read as 1');
+  assert.equal(res.profiles[0].avgComments, 12, '12.125 was read as 12125');
+  assert.equal(res.profiles[0].followers, 10000);
+  // The same digits written as text are still a count with a thousands dot.
+  const text = Core.parseImportFile(enc('USERNAME;Follower\npage.txt;12.125\n'), 'dots.csv');
+  assert.equal(text.profiles[0].followers, 12125);
+});
+
 test('old .xls / password-protected files get a clear "save as .xlsx or CSV" message', () => {
   const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
   const res = Core.parseImportFile(ole, 'old.xls');

@@ -2544,7 +2544,15 @@
     return `${pct}%`;
   }
 
-  /** One worksheet's cells as text rows (rows[i] is spreadsheet row i + 1). */
+  /**
+   * A number cell's value. Whole numbers stay text (long IDs keep every digit); decimals and
+   * "1.2E+5" become real numbers, because as text 12.125 looks like the count "12.125" = 12,125.
+   */
+  function readNumericCell(v) {
+    return v !== '' && !/^-?\d+$/.test(v) && Number.isFinite(Number(v)) ? Number(v) : v;
+  }
+
+  /** One worksheet's cells as rows of text, or numbers for decimals (rows[i] is spreadsheet row i + 1). */
   function readWorksheetRows(xmlText, sharedStrings, percentStyles, maxRows) {
     const xml = stripXmlPrefixes(xmlText);
     const dataBlock = (xml.match(/<sheetData\b[^>]*>([\s\S]*?)<\/sheetData>/) || [])[1] || '';
@@ -2586,7 +2594,7 @@
         } else if (type === 'str' || type === 'd') {
           value = v;
         } else {
-          value = v !== '' && percentStyles[Number(a.s) || 0] ? formatPercentCellValue(v) : v;
+          value = v !== '' && percentStyles[Number(a.s) || 0] ? formatPercentCellValue(v) : readNumericCell(v);
         }
         if (!vMatch && type !== 'inlineStr') {
           // No cached value (some generators): show a HYPERLINK's label / URL instead of nothing.
@@ -2607,7 +2615,7 @@
   /**
    * Reads every sheet of an .xlsx / .xlsm workbook as rows of text.
    * @param {Uint8Array|ArrayBuffer} bytes
-   * @returns {{ sheets: Array<{ name: string, hidden: boolean, rows: string[][] }> }}
+   * @returns {{ sheets: Array<{ name: string, hidden: boolean, rows: Array<Array<string|number>> }> }}
    */
   function parseXlsxWorkbook(bytes, options) {
     const maxRows = (options && options.maxRows) || IMPORT_MAX_ROWS + 50;
@@ -2942,11 +2950,12 @@
   function buildImportedProfile(values, meta) {
     const v = values || {};
     const m = meta || {};
+    const count = (raw) => parseCount(typeof raw === 'number' ? raw : cleanImportedCell(raw));
     const username = extractCleanUsername(cleanImportedCell(v.username));
-    const followers = parseCount(cleanImportedCell(v.followers));
-    const avgViews = parseCount(cleanImportedCell(v.avgViews));
-    const avgLikes = parseCount(cleanImportedCell(v.avgLikes));
-    const avgComments = parseCount(cleanImportedCell(v.avgComments));
+    const followers = count(v.followers);
+    const avgViews = count(v.avgViews);
+    const avgLikes = count(v.avgLikes);
+    const avgComments = count(v.avgComments);
     const derived = deriveRateMetrics(followers, avgViews, avgLikes, avgComments, null);
 
     const computedEr = followers > 0 && (avgLikes > 0 || avgComments > 0) ? derived.er : 0;
