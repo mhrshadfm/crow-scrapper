@@ -259,6 +259,24 @@ test('semicolon CSV with decimal commas, quotes and line breaks in cells', () =>
   assert.equal(res.profiles[1].er, 10);
 });
 
+test('averages with a decimal comma are not read ten times too high', () => {
+  const csv = 'Username;Followers;Avg likes;Avg comments\r\npage.a;10.000;1234,5;45,5\r\npage.b;1.250.000;12.345,67;1.234,5K\r\n';
+  const res = Core.parseImportFile(enc(csv), 'eu.csv');
+  assert.equal(res.ok, true, res.error);
+  const [a, b] = res.profiles;
+  assert.equal(a.followers, 10000);
+  assert.equal(a.avgLikes, 1235, 'was 12345');
+  assert.equal(a.avgComments, 46, 'was 455');
+  assert.equal(a.er, 12.81);
+  assert.equal(b.followers, 1250000);
+  assert.equal(b.avgLikes, 12346, 'was 12');
+  assert.equal(b.avgComments, 1234500, 'was 1235');
+  // The dot is still the decimal sign in "1,234.5" and commas / dots still group thousands.
+  for (const [text, count] of [['1,234.5', 1235], ['1,234.5K', 1234500], ['1,234,567K', 1234567000], ['373,760', 373760], ['1.234.567', 1234567], ['1,5M', 1500000], ['0', 0]]) {
+    assert.equal(Core.parseCount(text), count, text);
+  }
+});
+
 test('parseCsvText handles quoted delimiters, escaped quotes, CRLF and a final line without newline', () => {
   const rows = Core.parseCsvText('a,b,c\r\n"x,1","he said ""hi""",3\n4,,"6"');
   assert.deepEqual(rows, [['a', 'b', 'c'], ['x,1', 'he said "hi"', '3'], ['4', '', '6']]);
