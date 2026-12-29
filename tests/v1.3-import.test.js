@@ -409,6 +409,21 @@ test('merge with overwrite: the file\'s numbers replace the row, typed Price/ID 
   assert.equal(kept.pricePerReel, '1M', 'keep-mine: only empty fields are filled');
 });
 
+test('a phone or price list next to a statistics file never wipes its numbers', () => {
+  const read = (csv, name) => Core.parseImportFile(enc(csv), name).profiles;
+  const stats = read('USERNAME,Follower,ER,Price/REEL\npage.a,12000,3.5%,10M\npage.b,800,1%,\n', 'a-stats.csv');
+  const phones = read('USERNAME,ID/Phone,Price/REEL\nPAGE.A,09121234567,\npage.b,,2M\npage.c,@c_mgr,\n', 'b-phones.csv');
+  const brief = (p) => [p.username, p.followers, p.er, p.pricePerReel, p.contactInfo];
+  const expected = [['page.a', 12000, 3.5, '10M', '09121234567'], ['page.b', 800, 1, '2M', ''], ['page.c', 0, 0, '', '@c_mgr']];
+  assert.deepEqual(Core.combineImportedProfiles([...stats, ...phones]).map(brief), expected);
+  assert.deepEqual(Core.mergeImportedProfiles([], [...stats, ...phones], {}).list.map(brief), expected);
+  assert.equal(Core.combineImportedProfiles([...stats, ...phones])[0].importedFrom, 'a-stats.csv');
+  // The same inside one file; with numbers in both rows the later one still wins.
+  const one = Core.parseImportFile(enc('USERNAME,Follower,ID/Phone\npage.a,12000,\npage.a,,0912\npage.d,5,\npage.d,7,\n'), 'one.csv');
+  assert.deepEqual(one.profiles.map((p) => [p.username, p.followers, p.contactInfo]), [['page.a', 12000, '0912'], ['page.d', 7, '']]);
+  assert.equal(one.duplicatesInFile, 2);
+});
+
 test('replace: the list becomes the file', () => {
   const res = Core.mergeImportedProfiles(existing, imported, { mode: 'replace' });
   assert.equal(res.total, 2);

@@ -3028,6 +3028,23 @@
   }
 
   /**
+   * One row per username from rows read from one or more files. The later row wins, but one
+   * without followers (a phone or price list) only adds its Price/REEL and ID/Phone to a row
+   * that has numbers.
+   */
+  function combineImportedProfiles(profiles) {
+    const withNumbers = new Map();
+    return deduplicateProfiles((Array.isArray(profiles) ? profiles : []).map((item) => {
+      const key = normalizeUsernameKey(item && item.username);
+      if (item && Number(item.followers) > 0) withNumbers.set(key, item);
+      const known = withNumbers.get(key);
+      return known && known !== item
+        ? { ...known, pricePerReel: item.pricePerReel, contactInfo: item.contactInfo }
+        : item;
+    }));
+  }
+
+  /**
    * Turns the rows of one sheet into profile rows.
    * @param {string[][]} rows
    * @param {{ fileName?: string, importedAt?: string, sheetName?: string }} [meta]
@@ -3079,7 +3096,7 @@
       for (const field of found) values[field] = row[columns[field]];
       profiles.push(buildImportedProfile(values, meta));
     }
-    const unique = deduplicateProfiles(profiles);
+    const unique = combineImportedProfiles(profiles);
     return {
       ok: true,
       headerless: layout.headerless,
@@ -3179,7 +3196,7 @@
   function mergeImportedProfiles(existingList, importedList, options) {
     const opts = options || {};
     const existing = deduplicateProfiles(existingList);
-    const incoming = deduplicateProfiles(importedList);
+    const incoming = combineImportedProfiles(importedList);
     if (opts.mode === 'replace') {
       return { list: incoming, added: incoming.length, updated: 0, unchanged: 0, removed: existing.length, total: incoming.length };
     }
@@ -3316,6 +3333,7 @@
     buildImportedProfile,
     importProfilesFromRows,
     parseImportFile,
+    combineImportedProfiles,
     mergeImportedProfiles,
     getProfileSource,
     summarizeProfileSources,
