@@ -141,18 +141,18 @@ Old `.xls` (Excel 97-2003) and password-protected workbooks can't be read — op
 
 **Crow Scrapper** can sync your scraped list directly into a **Shared Google Sheet** while guaranteeing **zero duplicate rows**:
 
-1. Click the **Crow Scrapper** icon in your Chrome toolbar (or open the crow icon at the top of Instagram) and expand **☁️ Shared Google Sheet Connection & Auto-Deduplication**.
-2. Paste your **Shared Google Sheet URL** (`https://docs.google.com/spreadsheets/d/.../edit`).
-3. Click **📋 Copy Google Sheet Script**.
+1. Click the **Crow Scrapper** icon in your Chrome toolbar and expand **☁ Shared Google Sheet connection**. (These settings are only in the toolbar popup and its full view; the panel on Instagram has just the **Sync Sheet** button.)
+2. Paste your **Shared Google Sheet URL** (`https://docs.google.com/spreadsheets/d/.../edit`). The list is written to the first tab of that spreadsheet.
+3. Click **📋 Copy Sheet Script**.
 4. In your Google Sheet, open **Extensions → Apps Script**, replace any code in `Code.gs` with the copied script, and click **Save**.
 5. Click **Deploy → New deployment**:
    - **Select type:** `Web app`
    - **Execute as:** `Me`
    - **Who has access:** `Anyone`
 6. Click **Deploy**, copy the generated **Web App URL** (`https://script.google.com/macros/s/.../exec`), and paste it into **Apps Script Web App URL** in **Crow Scrapper**.
-7. Click **💾 Save & Sync Sheet** (and optionally enable **Auto-add/update in Google Sheet on Scrape**).
+7. Click **Save & Sync** (and optionally tick **Auto-add/update in Google Sheet on every scrape**).
 
-> **Updating from v1.0.0?** Click **📋 Copy Google Sheet Script** again, paste it over the old code, and redeploy (**Deploy → Manage deployments → Edit → New version**). The v1.1.0 script only accepts requests that carry your extension's private sync token and always writes to *your* sheet, so knowing the Web App URL alone is no longer enough to modify it.
+> **Updating from v1.0.0?** Click **📋 Copy Sheet Script** again, paste it over the old code, and redeploy (**Deploy → Manage deployments → Edit → New version**). The v1.1.0 script only accepts requests that carry your extension's private sync token and always writes to *your* sheet, so knowing the Web App URL alone is no longer enough to modify it.
 
 > **Updating to v1.2.0?** Copy the script and redeploy once more so the sheet gets the new **ID/Phone** column (J).
 
