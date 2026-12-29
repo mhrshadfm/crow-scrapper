@@ -134,6 +134,11 @@ function run() {
   assert.equal(row.length, 10);
   assert.equal(row[9], "'+98 912 000 0000", 'leading apostrophe keeps Google Sheets from evaluating +98...');
   assert.equal(Core.formatProfileForSheetRow(edited, '', 'typed_in_sheet')[9], 'typed_in_sheet', 'sheet value wins');
+  const contactCell = (contactInfo) => Core.formatProfileForSheetRow({ ...edited, contactInfo }, '', '')[9];
+  assert.equal(contactCell('09121234567'), "'09121234567", 'as a number it would lose the leading zero');
+  assert.equal(contactCell('0912 111 2222'), "'0912 111 2222");
+  assert.equal(contactCell('mgr@example.com'), 'mgr@example.com');
+  assert.equal(contactCell(''), '');
   const plan = Core.planGoogleSheetSync(
     [Core.SHEET_COLUMNS, ['gallery_mahshid', 1, '', '', '', '', '', '', '$9', '@sheet_id']],
     [edited]
@@ -157,13 +162,15 @@ function run() {
   };
   vm.createContext(sandbox);
   vm.runInContext(code, sandbox);
-  const out = JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify({ token: 'tok', profiles: [{ ...fine, username: 'alice' }, { ...edited, username: 'bob' }] }) } })._text);
+  const out = JSON.parse(sandbox.doPost({ postData: { contents: JSON.stringify({ token: 'tok', profiles: [{ ...fine, username: 'alice' }, { ...edited, username: 'bob' }, { ...edited, username: 'dave', contactInfo: '09121234567' }] }) } })._text);
   assert.equal(out.ok, true, JSON.stringify(out));
   assert.equal(rows[0][9], 'ID/Phone');
   const alice = rows.find((r) => String(r[0]).includes('"alice"'));
   const bob = rows.find((r) => String(r[0]).includes('"bob"'));
   assert.equal(alice[9], "'@alice_mgr", 'ID/Phone merged from the deleted duplicate row must be kept');
   assert.equal(bob[9], "'+98 912 000 0000");
+  const dave = rows.find((r) => String(r[0]).includes('"dave"'));
+  assert.equal(dave[9], "'09121234567", 'the script keeps the leading zero too');
   console.log('   ✓ Apps Script writes and preserves ID/Phone');
 
   console.log('\n=== All v1.2.0 feature tests passed ===');

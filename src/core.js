@@ -956,6 +956,12 @@
     return /^[=+\-@]/.test(str) ? "'" + str : str;
   }
 
+  /** Like toSheetTextValue, for ID/Phone: "09121234567" stays text too, or Sheets drops the zero. */
+  function toSheetContactValue(val) {
+    const str = String(val ?? '').trim();
+    return PHONE_LIKE_REGEX.test(str) ? "'" + str : toSheetTextValue(str);
+  }
+
   /**
    * Generates a UTF-8 CSV string matching the 10 columns:
    * USERNAME, Follower, ER, V.R., AV VIEW, AV LIKE, AV COMMENTS, LIKES PER COMMENT, Price/REEL
@@ -1625,7 +1631,7 @@
       ? String(fallbackContactInfo).trim()
       : '';
     // Same rule as Price/REEL: an ID/Phone typed in the sheet wins over the extension's copy.
-    const contactInfo = toSheetTextValue(existingContact || ownContact || '');
+    const contactInfo = toSheetContactValue(existingContact || ownContact || '');
 
     const row = [
       hyperlinkFormula,
@@ -1907,8 +1913,9 @@
       '      if (/^[=+\\-@]/.test(price)) price = "\'" + price;',
       '      var prevContact = existingMap[uKey] ? existingMap[uKey].contactInfo : "";',
       '      var contact = String(prevContact || item.contactInfo || "").trim();',
-      '      // Leading apostrophe = store as text, so "+98 912 …" is not evaluated as a formula.',
-      '      if (/^[=+\\-@]/.test(contact)) contact = "\'" + contact;',
+      '      // Leading apostrophe = store as text, so "+98 912 …" is not evaluated as a formula and',
+      '      // "0912…" keeps its zero.',
+      '      if (/^[=+\\-@]/.test(contact) || /^[\\d\\s().-]{5,}$/.test(contact)) contact = "\'" + contact;',
       '',
       '      var rowVals = [',
       '        \'=HYPERLINK("\' + profileUrl + \'", "\' + cleanUser + \'")\',',
