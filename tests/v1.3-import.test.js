@@ -295,6 +295,20 @@ test('a plain list of usernames / profile links without a header imports as user
   assert.equal(res.skipped.length, 1, 'the reel link is skipped');
 });
 
+test('a title such as "Instagram" above the table is not taken for the header', () => {
+  for (const title of ['Instagram', 'Page', 'اکانت']) {
+    const res = Core.parseImportFile(enc(`${title},,\n,,\nUSERNAME,Follower,ER\nmmd.fate,12000,3.5%\n`), 'titled.csv');
+    assert.equal(res.ok, true, res.error);
+    assert.equal(res.headerRow, 3, title);
+    assert.deepEqual(res.columns, ['username', 'followers', 'er']);
+    assert.deepEqual(res.profiles.map((p) => [p.username, p.followers, p.er]), [['mmd.fate', 12000, 3.5]]);
+  }
+  // A file that only has a username column still works.
+  const only = Core.parseImportFile(enc('Instagram\npage.one\npage.two\n'), 'only.csv');
+  assert.equal(only.headerRow, 1);
+  assert.deepEqual(only.profiles.map((p) => p.username), ['page.one', 'page.two']);
+});
+
 test('a file without a username column is refused with a helpful message', () => {
   const res = Core.parseImportFile(enc('Name,Age\nAli Rezaei,30\nSara Ahmadi,25\n'), 'people.csv');
   assert.equal(res.ok, false);

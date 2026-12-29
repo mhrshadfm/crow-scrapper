@@ -2923,10 +2923,17 @@
    */
   function detectImportLayout(rows) {
     const limit = Math.min(rows.length, 25);
+    let usernameOnly = null;
     for (let i = 0; i < limit; i++) {
       const columns = mapImportHeaderRow(rows[i]);
-      if (columns.username !== undefined) return { headerIndex: i, columns, headerless: false };
+      if (columns.username === undefined) continue;
+      const layout = { headerIndex: i, columns, headerless: false };
+      if (Object.keys(columns).length > 1) return layout;
+      // A title such as "Instagram" above the table reads as a username header too: use it only
+      // when no row below has more known columns.
+      if (!usernameOnly) usernameOnly = layout;
     }
+    if (usernameOnly) return usernameOnly;
     // No header: accept a plain list of usernames / profile links in the first column.
     const sample = rows.slice(0, 30).map((r) => (Array.isArray(r) ? r[0] : '')).filter((v) => cleanImportedCell(v));
     if (sample.length > 0 && sample.filter(looksLikeUsernameCell).length / sample.length >= 0.6) {
