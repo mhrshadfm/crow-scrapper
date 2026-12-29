@@ -21,14 +21,18 @@ const REELS = [
   ['467K', '32.3K', '339']
 ];
 
-// The same tiles in other Instagram languages (es/pt, ru, id, de, fa, ar)
+// The same tiles in other Instagram languages (es/pt, ru, id, de, fa, ar, zh, ja, ko, hi)
 const LOCALE_REELS = [
   ['255 mil', '20,6 mil', '853'],
   ['1,2 mi', '22,7 mil', '1.143'],
   ['1,2 млн', '32,9 тыс.', '218'],
   ['183 rb', '13 rb', '136'],
   ['1,4 Mio.', '32,3 Tsd.', '339'],
-  ['۲۵۵ هزار', '٢٠٫٦ ألف', '۸۵۳']
+  ['۲۵۵ هزار', '٢٠٫٦ ألف', '۸۵۳'],
+  ['25.5万', '2.1萬', '853'],
+  ['1.2億', '32.9万', '1,143'],
+  ['25.5만', '5.2천', '218'],
+  ['2.5 लाख', '20.6 हज़ार', '136']
 ];
 
 function run() {
