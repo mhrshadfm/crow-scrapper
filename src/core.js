@@ -2145,7 +2145,7 @@
     if (!getRes || !getRes.ok) {
       return {
         ok: false,
-        error: `Failed to read Google Sheet (HTTP ${getRes ? getRes.status : 'error'}). Verify sheet sharing permissions and token.`
+        error: describeSheetFailure('read Google Sheet', getRes)
       };
     }
 
@@ -2192,7 +2192,7 @@
       if (!batchRes || !batchRes.ok) {
         return {
           ok: false,
-          error: `Failed to update existing rows in Google Sheet (HTTP ${batchRes ? batchRes.status : 'error'}).`
+          error: describeSheetFailure('update existing rows in Google Sheet', batchRes)
         };
       }
     }
@@ -2211,7 +2211,7 @@
       if (!appendRes || !appendRes.ok) {
         return {
           ok: false,
-          error: `Failed to append new rows to Google Sheet (HTTP ${appendRes ? appendRes.status : 'error'}).`
+          error: describeSheetFailure('append new rows to Google Sheet', appendRes)
         };
       }
     }
@@ -2226,6 +2226,17 @@
       // claiming "0 duplicates".
       duplicateRowsFound: plan.duplicateSheetRowIndices.length
     };
+  }
+
+  /** Why the Sheets API refused a request, and what helps. */
+  function describeSheetFailure(what, response) {
+    const status = response ? response.status : 'error';
+    const hints = {
+      401: ' The access token is wrong or has expired; Google\'s tokens last about an hour. Paste a new one and sync again.',
+      403: ' The account of this access token can\'t edit the sheet, or the Google Sheets API is turned off in its project.',
+      404: ' There is no sheet with this URL. Check the link.'
+    };
+    return `Failed to ${what} (HTTP ${status}).${hints[status] || ''}`;
   }
 
   /** Port name used to ask the background worker for the list lock (see background.js). */

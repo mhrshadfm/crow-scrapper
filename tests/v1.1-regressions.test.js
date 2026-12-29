@@ -225,6 +225,26 @@ async function run() {
   assert.equal(apiRes.ok, true);
   assert.equal(apiRes.duplicateRowsFound, 1);
 
+  // A refused request says what to do, whichever step was refused
+  const refusedSync = (step, status) => Core.syncProfilesToGoogleSheet(
+    [profile('alice'), profile('dora')],
+    { sheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit', accessToken: 'ya29.x' },
+    async (url, init) => {
+      const now = init.method === 'GET' ? 'read' : url.includes(':append') ? 'append' : 'update';
+      return now === step
+        ? { ok: false, status, json: async () => ({}) }
+        : { ok: true, status: 200, json: async () => ({ values: [Core.SHEET_COLUMNS, ['alice', 1]] }) };
+    }
+  );
+  for (const step of ['read', 'update', 'append']) {
+    const expired = await refusedSync(step, 401);
+    assert.equal(expired.ok, false);
+    assert.match(expired.error, new RegExp(`Failed to ${step} .*HTTP 401.*expired.*Paste a new one`));
+  }
+  assert.match((await refusedSync('read', 403)).error, /HTTP 403.*can't edit the sheet/);
+  assert.match((await refusedSync('read', 404)).error, /HTTP 404.*Check the link/);
+  assert.match((await refusedSync('read', 500)).error, /HTTP 500\)\.$/, 'a problem at Google is not blamed on the token');
+
   // A list longer than 10,000 rows (imports go up to 50,000) is read to the end
   const longSheet = [Core.SHEET_COLUMNS, ...Array.from({ length: 12000 }, (_, i) => [`user${i}`, 1])];
   const longRes = await Core.syncProfilesToGoogleSheet(
