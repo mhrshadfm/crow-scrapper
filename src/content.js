@@ -2211,6 +2211,24 @@
     }
   }
 
+  /** Sends the list to the Shared Google Sheet after a scrape, if auto-sync is on. Never rejects. */
+  async function autoSyncAfterScrape(list, rootDoc = document) {
+    let error = '';
+    try {
+      const cfg = await getGoogleSheetConfig();
+      if (!cfg.autoSync || !(cfg.webAppUrl || (cfg.sheetUrl && cfg.accessToken))) return;
+      const res = await syncProfilesWithGoogleSheet(list);
+      if (res && res.ok) return;
+      error = (res && res.error) || 'unknown error';
+    } catch (err) {
+      error = (err && err.message) || String(err);
+    }
+    // The list is usually minimized, so its status line alone would go unseen.
+    const message = `Auto-sync to Google Sheet failed: ${error}`;
+    showPanelStatus(message, 'error', rootDoc);
+    showToast(message, 'error', rootDoc);
+  }
+
   async function handleScrapeButtonClick(btn, rootDoc = document) {
     const currentUsername = detectCurrentProfileUsername(rootDoc) || btn.getAttribute('data-username');
     if (!currentUsername) return;
@@ -2246,17 +2264,7 @@
       bumpLauncherBadge(rootDoc);
       reportScrapeQuality(metrics, rootDoc);
 
-      // Auto-sync to Shared Google Sheet if configured
-      const sheetCfg = await getGoogleSheetConfig();
-      if (sheetCfg && sheetCfg.autoSync && (sheetCfg.webAppUrl || (sheetCfg.sheetUrl && sheetCfg.accessToken))) {
-        syncProfilesWithGoogleSheet(updatedList)
-          .then((res) => {
-            if (res && !res.ok) {
-              showPanelStatus(`Auto-sync to Google Sheet failed: ${res.error || 'unknown error'}`, 'error', rootDoc);
-            }
-          })
-          .catch(() => {});
-      }
+      autoSyncAfterScrape(updatedList, rootDoc);
     } catch (err) {
       const message = (err && err.message) || String(err);
       if (buttonStillForUser()) {
@@ -3684,10 +3692,7 @@
               setScrapeButtonState(btn, 'ig-scraper-btn-success', `✓ Scraped · ER ${metrics.erFormatted} · VR ${metrics.vrFormatted}`);
             }
             sendResponse({ ok: true, metrics, profiles: list });
-            const sheetCfg = await getGoogleSheetConfig();
-            if (sheetCfg && sheetCfg.autoSync && (sheetCfg.webAppUrl || (sheetCfg.sheetUrl && sheetCfg.accessToken))) {
-              syncProfilesWithGoogleSheet(list).catch(() => {});
-            }
+            autoSyncAfterScrape(list, document);
           })
           .catch((err) => {
             try {
