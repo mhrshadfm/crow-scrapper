@@ -2069,7 +2069,8 @@
 
     const spreadsheetId = parsed.spreadsheetId;
     const rangePrefix = sheetName ? `'${sheetName.replace(/'/g, "''")}'!` : '';
-    const readRange = `${rangePrefix}A1:J10000`;
+    // Open-ended: a row that isn't read here would be appended again on every sync.
+    const readRange = `${rangePrefix}A1:J`;
     const authHeaders = {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type': 'application/json'

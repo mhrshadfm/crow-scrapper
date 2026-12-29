@@ -216,6 +216,21 @@ async function run() {
   );
   assert.equal(apiRes.ok, true);
   assert.equal(apiRes.duplicateRowsFound, 1);
+
+  // A list longer than 10,000 rows (imports go up to 50,000) is read to the end
+  const longSheet = [Core.SHEET_COLUMNS, ...Array.from({ length: 12000 }, (_, i) => [`user${i}`, 1])];
+  const longRes = await Core.syncProfilesToGoogleSheet(
+    [profile('user5'), profile('user11999')],
+    { sheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit', accessToken: 'ya29.x' },
+    async (url, init) => {
+      if (init.method === 'POST') return { ok: true, status: 200, json: async () => ({}) };
+      // Like the API: only the rows inside the requested range come back.
+      const lastRow = Number((decodeURIComponent(url).match(/A1:J(\d+)/) || [])[1]) || longSheet.length;
+      return { ok: true, status: 200, json: async () => ({ values: longSheet.slice(0, lastRow) }) };
+    }
+  );
+  assert.equal(longRes.updatedCount, 2);
+  assert.equal(longRes.appendedCount, 0, 'a profile below row 10,000 must be updated, not added again');
   console.log('   ✓ Sheets API duplicate reporting');
 
   console.log('\n=== All v1.1.0 regression tests passed ===');
