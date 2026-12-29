@@ -185,6 +185,14 @@ async function run() {
   assert.equal(foreignRows[0][0], 'Budget');
   console.log('   ✓ Apps Script token, fixed target, price merge, header guard');
 
+  // Sheet links: with an account number, and "published to the web" links (no ID in them)
+  const SHEET_ID = '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms';
+  for (const link of [`https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=0`, `https://docs.google.com/spreadsheets/u/1/d/${SHEET_ID}/edit?usp=sharing`, SHEET_ID]) {
+    assert.deepEqual(Core.parseGoogleSheetUrl(link), { spreadsheetId: SHEET_ID, gid: 0, isValid: true }, link);
+  }
+  assert.equal(Core.parseGoogleSheetUrl('https://docs.google.com/spreadsheets/d/e/2PACX-1vQabcdefghijklmnop/pubhtml').isValid, false);
+  console.log('   ✓ sheet links');
+
   // 6. Web App mode: token sent; non-JSON (HTML error page) response is a failure
   let sentBody = null;
   const htmlRes = await Core.syncProfilesToGoogleSheet(
