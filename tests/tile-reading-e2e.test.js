@@ -21,6 +21,16 @@ const REELS = [
   ['467K', '32.3K', '339']
 ];
 
+// The same tiles in other Instagram languages (es/pt, ru, id, de, fa, ar)
+const LOCALE_REELS = [
+  ['255 mil', '20,6 mil', '853'],
+  ['1,2 mi', '22,7 mil', '1.143'],
+  ['1,2 млн', '32,9 тыс.', '218'],
+  ['183 rb', '13 rb', '136'],
+  ['1,4 Mio.', '32,3 Tsd.', '339'],
+  ['۲۵۵ هزار', '٢٠٫٦ ألف', '۸۵۳']
+];
+
 function run() {
   console.log('Running Headless Chrome tile-reading test (views before hover, likes/comments on hover)...');
   const src = (f) => path.resolve(__dirname, '../src', f).replace(/\\/g, '/');
@@ -49,6 +59,8 @@ function run() {
     <div class="grid" id="grid-hidden"></div>
     <div class="grid" id="grid-three"></div>
     <div class="grid" id="grid-posts"></div>
+    <div class="grid" id="grid-locale-labeled"></div>
+    <div class="grid" id="grid-locale-unlabeled"></div>
   </main>
   <script src="file:///${src('core.js')}"></script>
   <script src="file:///${src('editor.js')}"></script>
@@ -59,9 +71,9 @@ function run() {
     const HEART = '<svg aria-label="Like" width="16" height="16"><title>Like</title><path d="M0 0h16v16H0z"/></svg>';
     const BUBBLE = '<svg aria-label="Comment" width="16" height="16"><title>Comment</title><path d="M0 0h16v16H0z"/></svg>';
 
-    function addTiles(gridId, prefix, build) {
+    function addTiles(gridId, prefix, build, reels = REELS) {
       const grid = document.getElementById(gridId);
-      REELS.forEach((r, i) => {
+      reels.forEach((r, i) => {
         const a = document.createElement('a');
         a.href = '/artin_vah/reel/' + prefix + i + 'xyzAB/';
         build(a, r);
@@ -70,22 +82,26 @@ function run() {
     }
 
     // A) Badge with an eye icon; overlay with heart / comment icons is rendered on hover.
-    addTiles('grid-labeled', 'LAB', (a, [v, l, c]) => {
+    const labeledTile = (a, [v, l, c]) => {
       a.innerHTML = '<div class="badge"><span>' + EYE + '</span><span><span>' + v + '</span></span></div>';
       a.addEventListener('mouseenter', () => {
         if (a.querySelector('.overlay')) return;
         a.insertAdjacentHTML('beforeend', '<div class="overlay"><ul style="display:contents"><li>' + HEART + '<span>' + l + '</span></li><li>' + BUBBLE + '<span>' + c + '</span></li></ul></div>');
       });
-    });
+    };
+    addTiles('grid-labeled', 'LAB', labeledTile);
+    addTiles('grid-locale-labeled', 'LLA', labeledTile, ${JSON.stringify(LOCALE_REELS)});
 
     // B) No icon labels at all; overlay numbers (likes, comments) appear on hover, BEFORE the badge in DOM order.
-    addTiles('grid-unlabeled', 'UNL', (a, [v, l, c]) => {
+    const unlabeledTile = (a, [v, l, c]) => {
       a.innerHTML = '<div class="badge"><svg width="16" height="16"></svg><span>' + v + '</span></div>';
       a.addEventListener('mouseenter', () => {
         if (a.querySelector('.overlay')) return;
         a.insertAdjacentHTML('afterbegin', '<div class="overlay"><div><svg width="16" height="16"></svg><span>' + l + '</span></div><div><svg width="16" height="16"></svg><span>' + c + '</span></div></div>');
       });
-    });
+    };
+    addTiles('grid-unlabeled', 'UNL', unlabeledTile);
+    addTiles('grid-locale-unlabeled', 'LUN', unlabeledTile, ${JSON.stringify(LOCALE_REELS)});
 
     // C) Overlay is always in the DOM but invisible until hover (opacity 0).
     addTiles('grid-hidden', 'HID', (a, [v, l, c]) => {
@@ -121,7 +137,7 @@ function run() {
       const out = { ok: true };
       try {
         const api = window.InstaScraperContent;
-        for (const gridId of ['grid-labeled', 'grid-unlabeled', 'grid-hidden', 'grid-three', 'grid-posts']) {
+        for (const gridId of ['grid-labeled', 'grid-unlabeled', 'grid-hidden', 'grid-three', 'grid-posts', 'grid-locale-labeled', 'grid-locale-unlabeled']) {
           const anchors = Array.from(document.querySelectorAll('#' + gridId + ' a'));
           const postElements = anchors.map((el, i) => ({ el, shortcode: gridId + i, isPinned: false, isReel: true, isExplicitNonReel: false }));
           const res = await api.populateDomPostCountsViaHover(postElements, 6);
@@ -190,6 +206,14 @@ function run() {
     const expected = REELS.map(([v, l, c]) => [Core.parseCount(v), Core.parseCount(l), Core.parseCount(c)]);
     for (const gridId of ['grid-labeled', 'grid-unlabeled', 'grid-hidden', 'grid-three']) {
       assert.deepEqual(result[gridId], expected, `${gridId}: views must be the tile badge, likes/comments from the hover overlay`);
+    }
+
+    for (const gridId of ['grid-locale-labeled', 'grid-locale-unlabeled']) {
+      assert.deepEqual(
+        result[gridId],
+        [[255000, 20600, 853], [1200000, 22700, 1143], [1200000, 32900, 218], [183000, 13000, 136], [1400000, 32300, 339], [255000, 20600, 853]],
+        `${gridId}: numbers written in other languages must be read too`
+      );
     }
 
     // End-to-end metric for the screenshot's profile (166,687 followers)

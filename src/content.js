@@ -541,8 +541,16 @@
       .trim();
   }
 
-  const STANDALONE_COUNT_REGEX =
-    /^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:[KMBkmb]|هزار|میلیون|ملیون|ملین|میلیارد|ملیارد|mio|mln)?$/i;
+  // A number on its own, with the K / M / B words of every language Core.parseCount() understands
+  // ("20,6 mil", "1,2 млн", "32,3 Tsd."). A word missing here makes the tile reader skip that number.
+  const STANDALONE_COUNT_REGEX = new RegExp(
+    '^(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,3}(?:\\.\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(?:(?:' +
+      '[KMB]|هزار|ألف|الف|آلاف|م[یي]ل[یي]ون|مل[یي]ون|مل[یي]ن|م[یي]ل[یي]ارد|مل[یي]ارد?|' +
+      'mil|mi|mio|mln|mill(?:ion(?:e?s)?|ones|ón|on)?|milh(?:ões|ão|oes|ao)|' +
+      'тыс|млн|млрд|rb|jt|tsd|md' +
+      ')\\.?)?$',
+    'i'
+  );
 
   /**
    * Returns cleaned text of an element excluding <svg>, <title>, <script>, and <style> children.
