@@ -187,7 +187,7 @@ Old `.xls` (Excel 97-2003) and password-protected workbooks can't be read — op
 │   ├── popup.html           # Extension toolbar popup UI (also the full-page view: popup.html?view=full)
 │   ├── popup.js             # Popup / full-view controller, import, exports, & Google Sheet settings
 │   ├── popup.css            # Styles for the extension popup
-│   └── background.js        # Manifest V3 service worker (badge counter & Google Sheet sync relay)
+│   └── background.js        # Manifest V3 service worker (badge counter, Google Sheet sync relay & list lock)
 ├── tests/
 │   ├── scraper.test.js      # Unit & Apps Script VM test suite
 │   ├── xlsx-and-dom.test.js # OpenXML .xlsx ZIP/CRC32/XML schema & hyperlink verifier
@@ -199,7 +199,8 @@ Old `.xls` (Excel 97-2003) and password-protected workbooks can't be read — op
 │   ├── v1.3-import.test.js  # Excel/CSV reader, column matching, merge modes, sheet formula guard
 │   ├── import-ui-e2e.test.js # Headless Chrome test for the import dialog (full view + panel)
 │   ├── v1.3.1-hidden-likes.test.js # Hidden like counts: detection, averages, warnings, edits
-│   └── hidden-likes-e2e.test.js # Headless Chrome test for hidden likes (tiles, API scrape, edit dialog)
+│   ├── hidden-likes-e2e.test.js # Headless Chrome test for hidden likes (tiles, API scrape, edit dialog)
+│   └── two-tabs-e2e.test.js # Headless Chrome test for saving from two tabs and the popup at once
 ├── manifest.json            # Chrome Extension Manifest V3 configuration
 ├── LICENSE                  # MIT License
 └── README.md                # Documentation
@@ -221,6 +222,7 @@ node tests/v1.3-import.test.js
 node tests/import-ui-e2e.test.js
 node tests/v1.3.1-hidden-likes.test.js
 node tests/hidden-likes-e2e.test.js
+node tests/two-tabs-e2e.test.js
 ```
 
 ---

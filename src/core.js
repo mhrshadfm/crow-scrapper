@@ -2164,6 +2164,56 @@
     };
   }
 
+  /** Port name used to ask the background worker for the list lock (see background.js). */
+  const LIST_LOCK_PORT = 'crow-list-lock';
+
+  /**
+   * Returns a function that runs read-modify-write tasks on the stored list one at a time: in this
+   * page, and across all Instagram tabs, the popup and the full view. The background worker hands
+   * the lock to one page after another; a closed page gives it back.
+   * @returns {(task: () => any) => Promise<any>}
+   */
+  function createListLock() {
+    let chain = Promise.resolve();
+    const acquire = () => new Promise((resolve) => {
+      let port;
+      try {
+        port = chrome.runtime.connect({ name: LIST_LOCK_PORT });
+      } catch (_err) {
+        resolve(() => {}); // plain page, or a tab from before an extension update
+        return;
+      }
+      const go = () => {
+        clearTimeout(timer);
+        resolve(() => {
+          try {
+            port.disconnect();
+          } catch (_err) {
+            // the extension was updated or reloaded meanwhile
+          }
+        });
+        void (chrome.runtime && chrome.runtime.lastError); // read, or Chrome logs it as an error
+      };
+      // A worker that doesn't answer must not block saving.
+      const timer = setTimeout(go, 15000);
+      port.onMessage.addListener(go);
+      port.onDisconnect.addListener(go);
+    });
+    return (task) => {
+      const locked = async () => {
+        const release = await acquire();
+        try {
+          return await task();
+        } finally {
+          release();
+        }
+      };
+      const run = chain.then(locked, locked);
+      chain = run.catch(() => {});
+      return run;
+    };
+  }
+
   // ============================================================================
   // Import (v1.3): read .xlsx / .csv files made somewhere else (another computer,
   // a teammate's export, a Google Sheet download) into the profile list.
@@ -3265,6 +3315,8 @@
     planGoogleSheetSync,
     generateGoogleAppsScriptCode,
     syncProfilesToGoogleSheet,
+    LIST_LOCK_PORT,
+    createListLock,
     // v1.3 import
     IMPORT_FIELDS,
     IMPORT_FIELD_LABELS,
