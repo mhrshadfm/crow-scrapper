@@ -170,7 +170,7 @@
     const results = Array.isArray(opts.results) ? opts.results : [];
     const okResults = results.filter((r) => r && r.ok);
     // Later files win for the same username (like scraping twice).
-    const profiles = Core.deduplicateProfiles(okResults.flatMap((r) => r.profiles || []));
+    const profiles = Core.combineImportedProfiles(okResults.flatMap((r) => r.profiles || []));
     const existingKeys = new Set(existing.map((p) => Core.normalizeUsernameKey(p.username)));
 
     let refreshSummary = null;
