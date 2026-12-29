@@ -1588,7 +1588,9 @@
       return { spreadsheetId: '', gid: 0, isValid: false };
     }
 
-    const urlMatch = str.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    // "/u/1/" is there when several Google accounts are signed in. "/d/e/…" is a published copy:
+    // it has no spreadsheet ID and can't be written to.
+    const urlMatch = str.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/(?!e\/)([a-zA-Z0-9-_]+)/);
     const gidMatch = str.match(/[?#&]gid=(\d+)/);
     const gid = gidMatch ? Number(gidMatch[1]) || 0 : 0;
 
