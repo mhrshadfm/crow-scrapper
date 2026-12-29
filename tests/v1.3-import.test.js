@@ -345,6 +345,31 @@ test('a 0.00% rate next to real counts is treated as missing (computed instead)'
   assert.equal(res.profiles[1].er, 0);
 });
 
+test('typing a price for an imported row keeps the ER / V.R. / likes per comment of the file', () => {
+  const csv = 'USERNAME,Follower,ER,V.R.,AV VIEW,LIKES PER COMMENT\nrates.only,10000,5.2%,33%,,18.5\nrounded.views,15400,3.5%,33.44%,5.1K,20\n';
+  const [rates, rounded] = Core.parseImportFile(enc(csv), 'team.csv').profiles;
+  // The edit dialog always sends every count, changed or not.
+  const save = (p, changes) => Core.recalculateProfileMetrics(p, {
+    followers: p.followers, avgViews: p.avgViews, avgLikes: p.avgLikes, avgComments: p.avgComments, pricePerReel: '20M', contactInfo: '', ...changes
+  });
+  const priced = save(rates);
+  assert.equal(priced.pricePerReel, '20M');
+  assert.equal(priced.erFormatted, '5.20%', 'was 0.00%');
+  assert.equal(priced.erAboveBenchmark, true);
+  assert.equal(priced.vrFormatted, '33.00%', 'was 0.00%');
+  assert.equal(priced.vrBand, 'High');
+  assert.equal(priced.likesPerComment, 18.5);
+  assert.equal(save(rounded).vrFormatted, '33.44%', 'was 33.12%, computed from the rounded 5.1K');
+  // Nothing to compute from: a corrected follower count must not wipe the rate either.
+  const moreFollowers = save(rates, { followers: 200000 });
+  assert.equal(moreFollowers.erFormatted, '5.20%');
+  assert.equal(moreFollowers.erBenchmark, 1.7);
+  // Typed counts still win.
+  const typed = save(rates, { avgLikes: 900, avgComments: 100, avgViews: 2000 });
+  assert.deepEqual([typed.erFormatted, typed.vrFormatted, typed.likesPerComment], ['10.00%', '20.00%', 9]);
+  assert.equal(save(rounded, { followers: 5100 }).vrFormatted, '100.00%');
+});
+
 console.log('Merging into the list');
 
 const existing = [

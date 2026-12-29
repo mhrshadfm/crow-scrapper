@@ -792,6 +792,40 @@
   }
 
   /**
+   * A row without its reels (imported from a file) may have ER / V.R. / likes per comment that its
+   * own counts can't reproduce: the file had no counts, or rounded ones ("5.1K"). Keeps each of
+   * them in `derived` unless an edit changed the counts it is made of.
+   */
+  function keepWrittenRates(base, derived, followers) {
+    const same = (key) => (Number(base[key]) || 0) === derived[key];
+    const sameFollowers = (Number(base.followers) || 0) === followers;
+    const noLikesOrComments = derived.avgLikes === 0 && derived.avgComments === 0;
+    const sameLikesAndComments = same('avgLikes') && same('avgComments');
+
+    if (Number(base.er) > 0 && sameLikesAndComments && (sameFollowers || noLikesOrComments)) {
+      const bench = getErBenchmark(followers, base.er);
+      Object.assign(derived, {
+        er: base.er,
+        erFormatted: Number(base.er).toFixed(2) + '%',
+        erBenchmark: bench.benchmark,
+        erBenchmarkFormatted: bench.formatted,
+        erBenchmarkTier: bench.tier,
+        erAboveBenchmark: bench.aboveBenchmark
+      });
+    }
+    if (Number(base.vr) > 0 && same('avgViews') && (sameFollowers || derived.avgViews === 0)) {
+      const band = getViewRateBand(base.vr);
+      Object.assign(derived, {
+        vr: base.vr,
+        vrFormatted: Number(base.vr).toFixed(2) + '%',
+        vrBand: band.band,
+        vrBandRange: band.range
+      });
+    }
+    if (Number(base.likesPerComment) > 0 && sameLikesAndComments) derived.likesPerComment = base.likesPerComment;
+  }
+
+  /**
    * Applies manual corrections to a stored profile and recomputes every derived metric.
    * `edits` may contain followers, avgViews, avgLikes, avgComments, reels (edited copies with
    * `excluded` flags), pricePerReel and contactInfo. Explicit averages win over reel averages.
@@ -828,6 +862,7 @@
     const avgComments = num(e.avgComments, hasReels && Array.isArray(e.reels) ? reelTotals.avgComments : Number(base.avgComments) || 0);
 
     const derived = deriveRateMetrics(followers, avgViews, avgLikes, avgComments, reelTotals);
+    if (!hasReels) keepWrittenRates(base, derived, followers);
     const text = (v, fallback) => (v === undefined || v === null ? fallback : String(v).trim());
 
     return {
