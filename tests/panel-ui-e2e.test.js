@@ -66,6 +66,9 @@ function run() {
     // An older version remembered "open": the list must still start as just the icon.
     localStorage.setItem('crow_panel_prefs', JSON.stringify({ expanded: true }));
     window.confirm = () => true;
+    // Just enough of the extension API to receive the popup's "scrape this profile" message.
+    const messageListeners = [];
+    window.chrome = { runtime: { id: 'test', onMessage: { addListener: (fn) => messageListeners.push(fn) } } };
   </script>
 </head>
 <body>
@@ -235,6 +238,38 @@ function run() {
         localStorage.setItem('crow_pending_rescrape', JSON.stringify({ username: 'someone_else', at: Date.now() }));
         await window.InstaScraperContent.runPendingRescrapeIfAny(document);
         out.pendingCleared = localStorage.getItem('crow_pending_rescrape') === 'null';
+
+        // Auto-sync with an expired token: the failure must be visible while the list is minimized,
+        // whether the scrape was started on the page or from the toolbar popup.
+        localStorage.setItem('ig_google_sheet_config', JSON.stringify({
+          autoSync: true, accessToken: 'expired', sheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit'
+        }));
+        let sheetReads = 0;
+        const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+        window.fetch = async (url) => {
+          if (String(url).includes('sheets.googleapis.com')) { sheetReads++; return { ok: false, status: 401, json: async () => ({}) }; }
+          if (String(url).includes('web_profile_info')) return reply({ data: { user: { id: '42', edge_followed_by: { count: 373760 } } } });
+          if (String(url).includes('/clips/user/')) {
+            return reply({ items: Array.from({ length: 6 }, (_, i) => ({ media: {
+              code: 'SYNC' + i + 'xyzAB', play_count: 120000, like_count: 78000, comment_count: 870, media_type: 2, product_type: 'clips', taken_at: 1700000000 - i * 86400
+            } })) });
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+        const toast = document.getElementById('crow-toast');
+        const syncFailureShown = async () => {
+          for (let i = 0; i < 15 && !(!toast.hidden && toast.textContent.includes('Auto-sync')); i++) await sleep(100);
+          const shown = !toast.hidden && getComputedStyle(card).display === 'none' ? toast.textContent : '';
+          toast.hidden = true;
+          toast.textContent = '';
+          return shown;
+        };
+        await window.InstaScraperContent.handleScrapeButtonClick(document.getElementById('ig-scraper-profile-btn'));
+        out.syncFailureFromButton = await syncFailureShown();
+        out.popupAnswer = await new Promise((resolve) => messageListeners[0]({ type: 'SCRAPE_CURRENT_PROFILE', excludeMostRecent: false }, {}, resolve));
+        out.popupAnswer = out.popupAnswer.ok || out.popupAnswer.error;
+        out.syncFailureFromPopup = await syncFailureShown();
+        out.sheetReads = sheetReads;
       } catch (err) {
         out.ok = false;
         out.error = err && err.stack ? err.stack : String(err);
@@ -250,7 +285,7 @@ function run() {
     const fileUrl = 'file:///' + testHtmlPath.replace(/\\/g, '/');
     const dumped = execFileSync(
       CHROME_PATH,
-      ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1500,900', '--virtual-time-budget=8000', '--dump-dom', fileUrl],
+      ['--headless=new', '--disable-gpu', '--allow-file-access-from-files', '--window-size=1500,900', '--virtual-time-budget=14000', '--dump-dom', fileUrl],
       { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }
     );
     const match = dumped.match(/data-test-result="([^"]+)"/);
@@ -268,6 +303,10 @@ function run() {
     assert.equal(result.expandedAfterClick, true);
     assert.equal(result.cardBelowLauncher, true, 'List must open below the top icon');
     assert.equal(result.cardInViewport, true);
+    assert.equal(result.popupAnswer, true);
+    assert.equal(result.sheetReads, 2, 'Both scrapes try to sync');
+    assert.match(result.syncFailureFromButton, /Auto-sync to Google Sheet failed: .*401/, 'A failed auto-sync shows next to the minimized icon');
+    assert.match(result.syncFailureFromPopup, /Auto-sync to Google Sheet failed: .*401/, 'Also after a scrape from the toolbar popup');
     assert.ok(Math.abs(result.headerGap) <= 1, `No gap between header and toolbar even with page CSS on <header> (got ${result.headerGap}px)`);
     // Resizable window
     assert.equal(result.hasResizeHandles, true, 'Edge + corner resize handles exist');
