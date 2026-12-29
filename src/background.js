@@ -3,6 +3,7 @@
  * - Keeps the extension badge count synced with the number of scraped profiles in storage.
  * - Handles background Google Sheets sync requests (Mode 1: Apps Script Web App, Mode 2: Google Sheets REST API v4)
  *   with strict username deduplication.
+ * - Hands out the list lock, so tabs, popup and full view save the list one after another.
  */
 'use strict';
 
@@ -77,6 +78,25 @@ function enqueueSheetSync(task) {
   const run = sheetSyncChain.then(task, task);
   sheetSyncChain = run.catch(() => {});
   return run;
+}
+
+// Pages that want to change the stored list open a port and wait for a message on it. The first
+// port in this queue holds the lock until it disconnects (task finished, or the page was closed).
+const listLockQueue = [];
+if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onConnect) {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!Core || port.name !== Core.LIST_LOCK_PORT) return;
+    const grantNext = () => {
+      if (listLockQueue.length > 0) listLockQueue[0].postMessage({ type: 'LIST_LOCK_GRANTED' });
+    };
+    listLockQueue.push(port);
+    port.onDisconnect.addListener(() => {
+      const wasHolder = listLockQueue[0] === port;
+      listLockQueue.splice(listLockQueue.indexOf(port), 1);
+      if (wasHolder) grantNext();
+    });
+    if (listLockQueue.length === 1) grantNext();
+  });
 }
 
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {

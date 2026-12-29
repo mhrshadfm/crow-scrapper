@@ -47,13 +47,8 @@
   }
 
   // Every read-modify-write of the stored list runs one after another, so two quick edits
-  // (a price and a phone, a delete during an import…) can't overwrite each other.
-  let storageQueue = Promise.resolve();
-  function withStorageLock(task) {
-    const run = storageQueue.then(task, task);
-    storageQueue = run.catch(() => {});
-    return run;
-  }
+  // (a price and a phone, a delete while an Instagram tab saves a scrape…) can't overwrite each other.
+  const withStorageLock = Core.createListLock();
 
   function storageError(fallback) {
     const err = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError;

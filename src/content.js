@@ -231,14 +231,10 @@
     return { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
   }
 
-  // Serializes read-modify-write cycles on the stored list within this page, so a scrape that
-  // finishes while a price edit / row removal is being saved can't overwrite it (lost update).
-  let storageWriteChain = Promise.resolve();
-  function withStorageLock(task) {
-    const run = storageWriteChain.then(task, task);
-    storageWriteChain = run.catch(() => {});
-    return run;
-  }
+  // Serializes read-modify-write cycles on the stored list, here and in other tabs / the popup, so
+  // a scrape that finishes while a price edit / row removal is being saved can't overwrite it
+  // (lost update).
+  const withStorageLock = Core.createListLock();
 
   function upsertProfileRecord(record) {
     return withStorageLock(async () => {
