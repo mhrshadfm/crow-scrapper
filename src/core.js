@@ -93,13 +93,20 @@
       .replace(/(\d)\s*jt(?![a-zA-Z])\.?/gi, '$1M')
       .replace(/(\d)\s*tsd(?![a-zA-Z])\.?/gi, '$1K')
       .replace(/(\d)\s*md(?![a-zA-Z])\.?/gi, '$1B')
+      // Units that K / M / B can't express: zh/ja/ko 万 = 10,000 and 億 = 100 million, India's lakh = 100,000 and
+      // crore = 10 million. Each becomes one sign that the number pattern below knows.
+      .replace(/(\d)\s*(?:[千천]|\u0939(?:\u091C\u093C?|\u095B)\u093E\u0930)/g, '$1K')
+      .replace(/(\d)\s*[万萬만]/g, '$1万')
+      .replace(/(\d)\s*[億亿억]/g, '$1億')
+      .replace(/(\d)\s*(?:(?:lakhs?|lacs?)(?![a-zA-Z])|\u0932\u093E\u0916)/gi, '$1ल')
+      .replace(/(\d)\s*(?:(?:crores?|cr)(?![a-zA-Z])\.?|\u0915(?:\u0930\u094B(?:\u0921\u093C?|\u095C)|\u0970))/gi, '$1क')
       .trim();
     if (!str) return 0;
 
     // Extract the first number-like token with optional K/M/B suffix
     // Handles: "373,760 followers", "373Kfollowers", "120Kviews", "1.5M plays", "78,007 likes", "71.9K", "1,25M", "-1"
     const match = str.match(
-      /(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d{1,3}(?:\.\d{3})+(?:,\d+)?|-?\d{1,3}(?:[ \u00A0\u202F]\d{3})+|-?\d+(?:[.,]\d+)?)\s*([kmbKMB])?(?=$|[^a-zA-Z0-9]|followers?|likes?|comments?|views?|plays?|reels?|posts?)/i
+      /(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d{1,3}(?:\.\d{3})+(?:,\d+)?|-?\d{1,3}(?:[ \u00A0\u202F]\d{3})+|-?\d+(?:[.,]\d+)?)\s*([kmbKMB万億लक])?(?=$|[^a-zA-Z0-9]|followers?|likes?|comments?|views?|plays?|reels?|posts?)/i
     );
     if (!match) return 0;
 
@@ -108,12 +115,14 @@
 
     if (numPart.startsWith('-')) return 0;
 
+    // Languages with 万, 億, lakh and crore never use a decimal comma: 1,234万 is 12.34 million.
+    if (/[万億लक]/.test(suffix)) numPart = numPart.replace(/,/g, '');
     numPart = plainNumberText(numPart, Boolean(suffix));
     if (suffix) {
       // With suffix (e.g., "71.9K" or "1,5M" or "1,234.5K")
       const base = parseFloat(numPart);
       if (!Number.isFinite(base) || base < 0) return 0;
-      const mult = suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'B' ? 1e9 : 1;
+      const mult = { K: 1e3, 万: 1e4, ल: 1e5, M: 1e6, क: 1e7, 億: 1e8, B: 1e9 }[suffix] || 1;
       return Math.round(base * mult);
     }
 
@@ -173,7 +182,7 @@
     if (typeof raw === 'string') {
       const cleaned = raw.replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '').trim();
       if (
-        /\d\s*(?:[kmbKMB]|هزار|میلیون|ملیون|ملین|میلیارد|ملیارد|mio|mln|mill(?:ion)?s?)\.?(?=$|[^a-zA-Z0-9]|followers?|likes?|comments?|views?|plays?|reels?|posts?)/i.test(
+        /\d\s*(?:[kmbKMB]|هزار|میلیون|ملیون|ملین|میلیارد|ملیارد|mio|mln|mill(?:ion)?s?|[千천万萬만億亿억]|lakhs?|lacs?|crores?|cr|\u0939(?:\u091C\u093C?|\u095B)\u093E\u0930|\u0932\u093E\u0916|\u0915(?:\u0930\u094B(?:\u0921\u093C?|\u095C)|\u0970))\.?(?=$|[^a-zA-Z0-9]|followers?|likes?|comments?|views?|plays?|reels?|posts?)/i.test(
           cleaned
         )
       ) {

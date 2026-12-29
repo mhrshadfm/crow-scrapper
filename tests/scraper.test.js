@@ -29,6 +29,17 @@ async function runTests() {
   assert.equal(Core.parseCount('1.5mio'), 1500000, 'Must parse localized mio suffix without space as million');
   assert.equal(Core.parseCount('2.4mln'), 2400000, 'Must parse localized mln suffix without space as million');
   assert.equal(Core.parseCount('1.5million'), 1500000, 'Must parse million suffix without space as million');
+  for (const [written, count] of [
+    ['1.2万', 12000], ['123.4萬', 1234000], ['3.5億', 350000000], ['3.5亿', 350000000], ['1.2万次观看', 12000],
+    ['1.2만', 12000], ['5천', 5000], ['2.5억', 250000000], ['7.5千', 7500], ['1,234万', 12340000],
+    ['1.2 लाख', 120000], ['45 हज़ार', 45000], ['45 ह\u095Bार', 45000], ['2.5 करोड़', 25000000], ['2.5 करो\u095C', 25000000], ['3 क॰', 30000000],
+    ['1.2 lakh', 120000], ['12 lakhs', 1200000], ['2.5 crore', 25000000], ['2.5 Cr', 25000000], ['1.2 lakh views', 120000]
+  ]) {
+    assert.equal(Core.parseCount(written), count, written);
+    assert.equal(Core.roundToWrittenCount(written), count, `${written} is already a written count`);
+  }
+  assert.equal(Core.parseCount('12 crowns'), 12, 'Must not treat cr in crowns as crore');
+  assert.equal(Core.parseCount('12 lacks'), 12, 'Must not treat lac in lacks as lakh');
   assert.equal(Core.parseCount('850,400 views'), 850400);
   assert.equal(Core.parseCount('78,007 members'), 78007, 'Must not treat m in members as Million suffix');
   assert.equal(Core.parseCount('-1'), 0, 'Hidden like count (-1) must clamp to 0');
