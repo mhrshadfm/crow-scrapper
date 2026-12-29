@@ -43,6 +43,20 @@
   };
 
   /**
+   * Turns the digits of a written count into a plain number string. The last separator is the
+   * decimal one ("1,234.5", "1.234,5", "1234,5"), except when every group after it has 3 digits
+   * and there is no K/M/B behind it ("373,760", "1.234.567").
+   */
+  function plainNumberText(numPart, hasSuffix) {
+    if (!hasSuffix && /^\d{1,3}(?:(?:,\d{3})+|(?:\.\d{3})+)$/.test(numPart)) return numPart.replace(/[.,]/g, '');
+    const last = Math.max(numPart.lastIndexOf(','), numPart.lastIndexOf('.'));
+    if (last < 0) return numPart;
+    // The same separator more than once can only group thousands ("1,234,567K").
+    if (numPart.split(numPart[last]).length > 2) return numPart.replace(/[.,]/g, '');
+    return `${numPart.slice(0, last).replace(/[.,]/g, '')}.${numPart.slice(last + 1)}`;
+  }
+
+  /**
    * Parses human-formatted or raw counts from Instagram (e.g., "373,760", "71.9K", "1.2M", "1,5M", "120Kviews", "\u20661.5M\u2069", 878).
    * Clamps negative numbers (such as -1 for hidden like counts) to 0.
    * @param {string|number|null|undefined} raw
@@ -94,28 +108,13 @@
 
     if (numPart.startsWith('-')) return 0;
 
+    numPart = plainNumberText(numPart, Boolean(suffix));
     if (suffix) {
       // With suffix (e.g., "71.9K" or "1,5M" or "1,234.5K")
-      if (numPart.includes(',') && numPart.includes('.')) {
-        numPart = numPart.replace(/,/g, '');
-      } else if (numPart.includes(',')) {
-        // In "1,5M", comma is a decimal separator
-        numPart = numPart.replace(',', '.');
-      }
       const base = parseFloat(numPart);
       if (!Number.isFinite(base) || base < 0) return 0;
       const mult = suffix === 'K' ? 1e3 : suffix === 'M' ? 1e6 : suffix === 'B' ? 1e9 : 1;
       return Math.round(base * mult);
-    }
-
-    // No suffix: commas and dots followed by 3 digits are thousand separators
-    // e.g., "373,760" -> 373760, "1.234.567" -> 1234567
-    if (/^\d{1,3}(,\d{3})+$/.test(numPart)) {
-      numPart = numPart.replace(/,/g, '');
-    } else if (/^\d{1,3}(\.\d{3})+$/.test(numPart)) {
-      numPart = numPart.replace(/\./g, '');
-    } else {
-      numPart = numPart.replace(/,/g, '');
     }
 
     const parsed = parseFloat(numPart);
