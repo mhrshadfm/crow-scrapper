@@ -301,6 +301,21 @@ test('a file without a username column is refused with a helpful message', () =>
   assert.match(res.error, /USERNAME/);
 });
 
+test('the real username column wins over a display name or link column', () => {
+  const read = (csv) => {
+    const res = Core.parseImportFile(enc(csv), 'names.csv');
+    assert.equal(res.ok, true, res.error);
+    assert.deepEqual(res.skipped, []);
+    return res.profiles.map((p) => p.username);
+  };
+  assert.deepEqual(read('Page name,Username,Followers\nAli Rezaei,ali.rz,12000\nNike,nike_official,500\n'), ['ali.rz', 'nike_official']);
+  assert.deepEqual(read('پیج,آیدی پیج,فالوور\nNike,nike_official,500\n'), ['nike_official']);
+  assert.deepEqual(read('Profile,Profile link\nNike,https://www.instagram.com/nike_official/\n'), ['nike_official']);
+  assert.deepEqual(read('Username,Page name\nali.rz,Ali\n'), ['ali.rz']);
+  // Alone, those names still mean the username.
+  assert.deepEqual(read('Page name,Followers\nali.rz,12000\n'), ['ali.rz']);
+});
+
 test('"ID" means the username when there is no other username column, else the contact', () => {
   const a = Core.parseImportFile(enc('ID,Follower\npage.x,1000\n'), 'a.csv');
   assert.equal(a.profiles[0].username, 'page.x');

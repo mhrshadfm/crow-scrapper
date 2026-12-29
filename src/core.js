@@ -2767,12 +2767,15 @@
 
   // Header names are compared after normalizeImportHeader() (lowercase, letters/digits only).
   const IMPORT_HEADER_ALIASES = {
+    // Surest names first: when a file has several of these columns ("Page name", "Username"),
+    // the earliest name in this list is used. Display names come last.
     username: [
-      'username', 'usernames', 'user', 'handle', 'instagram', 'instagramid', 'instagramhandle',
-      'instagramusername', 'instagramaccount', 'instagrampage', 'instagramlink', 'instagramurl',
-      'igusername', 'ighandle', 'igaccount', 'igid', 'account', 'accountname', 'profile', 'profilename',
-      'profilelink', 'profileurl', 'page', 'pagename', 'pageid', 'link', 'url',
-      'نامکاربری', 'یوزرنیم', 'یوزر', 'پیج', 'اکانت', 'حساب', 'آیدیپیج', 'ایدیپیج', 'لینکپیج', 'لینک', 'آدرسپیج'
+      'username', 'usernames', 'handle', 'instagramusername', 'instagramhandle', 'instagramid',
+      'igusername', 'ighandle', 'igid', 'نامکاربری', 'یوزرنیم', 'آیدیپیج', 'ایدیپیج', 'pageid',
+      'instagramlink', 'instagramurl', 'profilelink', 'profileurl', 'لینکپیج', 'آدرسپیج',
+      'instagram', 'instagramaccount', 'instagrampage', 'igaccount', 'user', 'یوزر',
+      'link', 'url', 'لینک',
+      'account', 'profile', 'page', 'پیج', 'اکانت', 'حساب', 'accountname', 'profilename', 'pagename'
     ],
     followers: [
       'follower', 'followers', 'followercount', 'followerscount', 'nooffollowers', 'numberoffollowers', 'fans',
@@ -2896,11 +2899,18 @@
   function mapImportHeaderRow(cells) {
     const columns = {};
     const ambiguousId = [];
+    let usernameRank = Infinity;
     (Array.isArray(cells) ? cells : []).forEach((cell, idx) => {
       const key = normalizeImportHeader(cell);
       if (!key) return;
       const field = IMPORT_HEADER_LOOKUP.get(key);
-      if (field && columns[field] === undefined) columns[field] = idx;
+      if (field === 'username') {
+        const rank = IMPORT_HEADER_ALIASES.username.indexOf(key);
+        if (rank < usernameRank) {
+          usernameRank = rank;
+          columns.username = idx;
+        }
+      } else if (field && columns[field] === undefined) columns[field] = idx;
       else if (!field && AMBIGUOUS_ID_HEADERS.includes(key)) ambiguousId.push(idx);
     });
     if (ambiguousId.length > 0) {
