@@ -174,7 +174,7 @@ async function run() {
   const alice = rows.find((r) => String(r[0]).includes('"alice"'));
   assert.equal(alice[8], '$500', 'price merged from the deleted duplicate row must be kept');
   const bob = rows.find((r) => String(r[0]).includes('"bob"'));
-  assert.equal(bob[8], '0', 'a numeric 0 price must be kept');
+  assert.equal(bob[8], 0, 'a numeric 0 price must be kept');
   assert.ok(!rows.some((r) => String(r[0]).includes('bad')), 'invalid usernames must be skipped');
 
   // Row 1 that isn't ours is never overwritten
@@ -217,6 +217,60 @@ async function run() {
   assert.equal(apiRes.ok, true);
   assert.equal(apiRes.duplicateRowsFound, 1);
   console.log('   ✓ Sheets API duplicate reporting');
+
+  // 8. A Price/REEL or ID/Phone that the sheet already has is never written back
+  const apiSheet = [
+    Core.SHEET_COLUMNS,
+    // What the API returns for a cell that holds the text =IMPORTDATA("http://x") (stored with an apostrophe).
+    ['alice', 1, '', '', '', '', '', '', '=IMPORTDATA("http://x")', '09121234567'],
+    ['bob', 1, '', '', '', '', '', '', '', ''],
+    ['carol', 1],
+    ['carol', 1, '', '', '', '', '', '', '=IMPORTDATA("http://y")', '']
+  ];
+  let sentRows = null;
+  const sheetConfig = { sheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit', accessToken: 'ya29.x' };
+  await Core.syncProfilesToGoogleSheet(
+    [profile('alice', { pricePerReel: '5M' }), profile('bob', { pricePerReel: '7M', contactInfo: '@bob_mgr' }), profile('carol')],
+    sheetConfig,
+    async (_url, init) => {
+      if (init.method === 'POST') sentRows = JSON.parse(init.body).data.slice(1).map((d) => d.values[0]);
+      return { ok: true, status: 200, json: async () => ({ values: apiSheet }) };
+    }
+  );
+  assert.deepEqual(sentRows.map((r) => r.slice(8)), [
+    [null, null],
+    ['7M', "'@bob_mgr"],
+    ['\'=IMPORTDATA("http://y")', '']
+  ], 'null leaves a filled cell alone; empty cells are still filled');
+  assert.equal(sentRows[0][1], 10000, 'the numbers are updated');
+
+  const scriptRows = [
+    Core.SHEET_COLUMNS.slice(),
+    ['alice', 1, '', '', '', '', '', '', '=B2*0.01', '09121234567'],
+    ['bob', 1, '', '', '', '', '', '', '', '']
+  ];
+  const written = [];
+  const scriptSheet = makeMockSheet(scriptRows);
+  const getRange = scriptSheet.getRange;
+  scriptSheet.getRange = (row, col, numRows, numCols) => {
+    const range = getRange(row, col, numRows, numCols);
+    const setValues = range.setValues;
+    range.setValues = function (vals) {
+      if (row > 1) written.push([row, col, vals[0].length]);
+      return setValues.call(this, vals);
+    };
+    return range;
+  };
+  const kept = post(loadAppsScript(code, scriptSheet, []), {
+    token: TOKEN,
+    profiles: [profile('alice', { pricePerReel: '5M' }), profile('bob', { pricePerReel: '7M', contactInfo: '@bob_mgr' })]
+  });
+  assert.equal(kept.updatedCount, 2, JSON.stringify(kept));
+  assert.deepEqual(written, [[2, 1, 8], [3, 1, 8], [3, 9, 1], [3, 10, 1]], 'only the empty cells of I and J are written');
+  assert.deepEqual(scriptRows[1].slice(8), ['=B2*0.01', '09121234567']);
+  assert.deepEqual(scriptRows[2].slice(8), ['7M', "'@bob_mgr"]);
+  assert.equal(scriptRows[1][1], 10000);
+  console.log('   ✓ filled Price/REEL and ID/Phone cells are left alone');
 
   console.log('\n=== All v1.1.0 regression tests passed ===');
 }
