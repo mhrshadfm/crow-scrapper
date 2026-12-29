@@ -133,6 +133,18 @@ test('a workbook exported by Crow Scrapper imports back with every column', () =
   assert.equal(b.vrBand, 'High');
 });
 
+test('names and prices with "_x2020_" in them survive an Excel export', () => {
+  const names = ['ali_x2020_', '_xface_x0041_', 'a_x005F_b', 'plain_x_name'];
+  const bytes = Core.generateXlsxBytes(names.map((username) => ({ username, followers: 10, pricePerReel: `${username} & co` })));
+  const res = Core.parseImportFile(bytes, 'names.xlsx');
+  assert.deepEqual(res.skipped, []);
+  assert.deepEqual(res.profiles.map((p) => p.username), names);
+  assert.deepEqual(res.profiles.map((p) => p.pricePerReel), names.map((n) => `${n} & co`));
+  // Links are plain URLs: nothing is escaped there.
+  const rels = Core.readZipArchive(bytes).readText('xl/worksheets/_rels/sheet1.xml.rels');
+  assert.ok(rels.includes('Target="https://www.instagram.com/ali_x2020_/"'));
+});
+
 function havePython() {
   try {
     execFileSync('python', ['-c', 'import openpyxl'], { stdio: 'ignore' });

@@ -1017,6 +1017,14 @@
       .replace(/'/g, '&apos;');
   }
 
+  /**
+   * escapeXml for text that Excel shows. Excel reads "_x2020_" in it as the character U+2020, so
+   * a name like "ali_x2020_" needs its underscore written as "_x005F_".
+   */
+  function escapeXlsxText(str) {
+    return escapeXml(str).replace(/_(?=x[0-9a-f]{4}_)/gi, '_x005F_');
+  }
+
   // Precomputed CRC32 table for ZIP archive creation
   const CRC32_TABLE = (function () {
     const table = new Uint32Array(256);
@@ -1239,7 +1247,7 @@
       sheetRowsXml.push(`<row r="${rowNum}" ht="19" customHeight="1">${cells.join('')}</row>`);
 
       hyperlinksXml.push(
-        `<hyperlink ref="A${rowNum}" r:id="${rId}" display="${escapeXml(username)}" tooltip="Open @${escapeXml(username)} on Instagram"/>`
+        `<hyperlink ref="A${rowNum}" r:id="${rId}" display="${escapeXlsxText(username)}" tooltip="Open @${escapeXlsxText(username)} on Instagram"/>`
       );
       sheetRelsXml.push(
         `<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${escapeXml(profileUrl)}" TargetMode="External"/>`
@@ -1336,7 +1344,7 @@
     const sharedStringsXml = [
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
       `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedStrings.length}" uniqueCount="${sharedStrings.length}">`,
-      ...sharedStrings.map((s) => `  <si><t>${escapeXml(s)}</t></si>`),
+      ...sharedStrings.map((s) => `  <si><t>${escapeXlsxText(s)}</t></si>`),
       '</sst>'
     ].join('\n');
 
