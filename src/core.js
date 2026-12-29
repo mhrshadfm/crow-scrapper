@@ -1492,7 +1492,8 @@
 
     str = str
       .replace(/^@+/, '')
-      .replace(/^(?:https?:\/\/)?(?:www\.)?instagram\.com\//i, '')
+      // "m." is the mobile site, "/_u/<name>" the form that opens the app.
+      .replace(/^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/(?:_u\/)?/i, '')
       .replace(/^@+/, '')
       .replace(/[/?#].*$/, '')
       .replace(/^@+/, '')
@@ -1811,7 +1812,7 @@
       '    var mu = s.match(/^=\\s*HYPERLINK\\s*\\(\\s*"([^"]+)"/i);',
       '    if (mu && mu[1]) s = mu[1].trim();',
       '  }',
-      "  return s.replace(/^@+/, '').replace(/^(?:https?:\\/\\/)?(?:www\\.)?instagram\\.com\\//i, '').replace(/^@+/, '').replace(/[/?#].*$/, '').replace(/^@+/, '').trim().toLowerCase();",
+      "  return s.replace(/^@+/, '').replace(/^(?:https?:\\/\\/)?(?:www\\.|m\\.)?instagram\\.com\\/(?:_u\\/)?/i, '').replace(/^@+/, '').replace(/[/?#].*$/, '').replace(/^@+/, '').trim().toLowerCase();",
       '}',
       '',
       'function formatCompact(val) {',

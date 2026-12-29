@@ -356,6 +356,21 @@ test('"ID" means the username when there is no other username column, else the c
   assert.equal(b.profiles[0].contactInfo, '@agent');
 });
 
+test('mobile (m.) and app (/_u/) profile links give the username', () => {
+  const csv = 'Profile link,Followers\nhttps://m.instagram.com/page.one/,5\nhttps://www.instagram.com/_u/page_two,6\nm.instagram.com/page3?hl=en,7\n';
+  const res = Core.parseImportFile(enc(csv), 'links.csv');
+  assert.equal(res.ok, true, res.error);
+  assert.deepEqual(res.skipped, []);
+  assert.deepEqual(res.profiles.map((p) => [p.username, p.followers]), [['page.one', 5], ['page_two', 6], ['page3', 7]]);
+  // The same link typed in a Google Sheet is the same profile, not a new row.
+  const plan = Core.planGoogleSheetSync([Core.SHEET_COLUMNS, ['https://m.instagram.com/page.one/']], res.profiles.slice(0, 1));
+  assert.deepEqual([plan.updates.length, plan.appends.length], [1, 0]);
+  const scriptKey = new Function(`${Core.generateGoogleAppsScriptCode()}; return normalizeKey;`)(); // eslint-disable-line no-new-func
+  for (const link of ['https://m.instagram.com/Page.One/', 'https://www.instagram.com/_u/page.one', 'https://www.instagram.com/page.one/', '@page.one']) {
+    assert.equal(scriptKey(link), 'page.one', link);
+  }
+});
+
 test('rates without a %: 0.035 next to counts that give 3.5% is read as 3.5%', () => {
   const res = Core.parseImportFile(enc('USERNAME,Follower,ER,AV LIKE,AV COMMENTS\npage.z,10000,0.035,340,10\npage.w,10000,0.9,40,10\n'), 'r.csv');
   assert.equal(res.profiles[0].er, 3.5);
