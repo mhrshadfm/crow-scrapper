@@ -1661,7 +1661,7 @@
    * @returns {{
    *   headers: Array<string>,
    *   needsHeader: boolean,
-   *   updates: Array<{ rowIndex: number, range: string, username: string, values: Array<any>, row: Array<any> }>,
+   *   updates: Array<{ rowIndex: number, range: string, username: string, values: Array<any>, row: Array<any>, filledColumns: Array<number> }>,
    *   appends: Array<Array<any>>,
    *   duplicateSheetRowIndices: Array<number>,
    *   totalProfiles: number
@@ -1692,13 +1692,15 @@
         existingMap.set(key, {
           rowIndex,
           existingPricePerReel: cellPrice,
-          existingContactInfo: cellContact
+          existingContactInfo: cellContact,
+          filledColumns: [cellPrice && 8, cellContact && 9].filter(Boolean)
         });
       } else {
         duplicateSheetRowIndices.push(rowIndex);
         const prevEntry = existingMap.get(key);
         if (!prevEntry.existingPricePerReel && cellPrice) {
-          prevEntry.existingPricePerReel = cellPrice;
+          // This one is written into another cell: as text, like the extension's own copy.
+          prevEntry.existingPricePerReel = toSheetTextValue(cellPrice);
         }
         if (!prevEntry.existingContactInfo && cellContact) {
           prevEntry.existingContactInfo = cellContact;
@@ -1725,7 +1727,8 @@
           range: `A${existing.rowIndex}:J${existing.rowIndex}`,
           username: profile.username,
           values: rowValues,
-          row: rowValues
+          row: rowValues,
+          filledColumns: existing.filledColumns
         });
       } else {
         const rowValues = formatProfileForSheetRow(profile, '');
@@ -1852,7 +1855,7 @@
       '        var existingPrice = values[i][8] !== undefined && values[i][8] !== null ? String(values[i][8]).trim() : "";',
       '        var existingContact = values[i][9] !== undefined && values[i][9] !== null ? String(values[i][9]).trim() : "";',
       '        if (!existingMap[key]) {',
-      '          existingMap[key] = { rowIndex: rowNum, pricePerReel: existingPrice, contactInfo: existingContact };',
+      '          existingMap[key] = { rowIndex: rowNum, pricePerReel: existingPrice, contactInfo: existingContact, hasPrice: existingPrice !== "", hasContact: existingContact !== "" };',
       '        } else {',
       '          duplicateRows.push(rowNum);',
       '          if (!existingMap[key].pricePerReel && existingPrice) existingMap[key].pricePerReel = existingPrice;',
@@ -1880,7 +1883,7 @@
       '          if (k2 && !existingMap[k2]) {',
       '            var cell = v2[j][8] !== undefined && v2[j][8] !== null ? String(v2[j][8]).trim() : "";',
       '            var cellContact = v2[j][9] !== undefined && v2[j][9] !== null ? String(v2[j][9]).trim() : "";',
-      '            existingMap[k2] = { rowIndex: j + 2, pricePerReel: mergedPrices[k2] || cell, contactInfo: mergedContacts[k2] || cellContact };',
+      '            existingMap[k2] = { rowIndex: j + 2, pricePerReel: mergedPrices[k2] || cell, contactInfo: mergedContacts[k2] || cellContact, hasPrice: cell !== "", hasContact: cellContact !== "" };',
       '          }',
       '        }',
       '      }',
@@ -1924,7 +1927,12 @@
       '      ];',
       '',
       '      if (existingMap[uKey]) {',
-      '        sheet.getRange(existingMap[uKey].rowIndex, 1, 1, NUM_COLS).setValues([rowVals]);',
+      '        var row = existingMap[uKey];',
+      '        sheet.getRange(row.rowIndex, 1, 1, 8).setValues([rowVals.slice(0, 8)]);',
+      '        // A filled Price/REEL or ID/Phone cell is left alone: writing its value back would turn',
+      '        // your formula into a fixed value and "0912…" into a number.',
+      '        if (!row.hasPrice && price) sheet.getRange(row.rowIndex, 9, 1, 1).setValues([[price]]);',
+      '        if (!row.hasContact && contact) sheet.getRange(row.rowIndex, 10, 1, 1).setValues([[contact]]);',
       '        updatedCount++;',
       '      } else {',
       '        sheet.appendRow(rowVals);',
@@ -2108,9 +2116,12 @@
             }
           ]
         : []),
+      // null = leave the cell as it is. A Price/REEL or ID/Phone that the sheet already has must not
+      // be sent back: text such as "=IMPORTDATA(…)" is read without its apostrophe, so writing it
+      // again would run it, and "0912…" would become a number.
       ...plan.updates.map((u) => ({
         range: `${rangePrefix}${u.range}`,
-        values: [u.values]
+        values: [u.values.map((v, col) => (u.filledColumns.includes(col) ? null : v))]
       }))
     ];
 

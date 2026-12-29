@@ -501,7 +501,7 @@ async function runTests() {
   assert.equal(headerlessRes.ok, true);
   assert.equal(headerlessRes.updatedCount, 1);
   assert.equal(headerlessCalls[1].body.data.length, 1, 'Must only write the updated profile at A1:I1 without clobbering it with a duplicate A1:I1 header entry');
-  assert.equal(headerlessCalls[1].body.data[0].values[0][8], '$600', 'Must preserve $600 price on Row 1 profile');
+  assert.equal(headerlessCalls[1].body.data[0].values[0][8], null, 'Must leave the $600 price cell of the Row 1 profile as it is');
 
   // Test Mode 1: Apps Script Web App sync with mock fetch
   const webAppRes = await Core.syncProfilesToGoogleSheet(
